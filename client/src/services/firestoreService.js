@@ -14,7 +14,7 @@ import {
     setDoc,
     where
 } from "firebase/firestore";
-import { db } from "../firebase"; 
+import { db, isFirebaseConfigured } from "../firebase";
 
 // ... (fungsi-fungsi lain tetap sama)
 
@@ -35,17 +35,14 @@ export const getUserProgress = async (userId) => {
 
 export const getAllDailyPaths = async () => {
     try {
-        const pathsQuery = query(collection(db, 'chapters')); 
+        const pathsQuery = query(collection(db, 'dailyPaths'), orderBy('createdAt', 'asc'));
         const querySnapshot = await getDocs(pathsQuery);
-        
-        const data = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        return data;
+        return querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     } catch (error) {
         console.error("Error fetching all daily paths:", error);
         throw error;
     }
 };
-
 
 export const saveUnitCompletion = async (userId, pathId, unitId) => {
     if (!userId || !pathId || !unitId) return;
@@ -77,13 +74,16 @@ export const updateUserData = async (userId, dataToUpdate) => {
 };
 
 export const getAppName = async () => {
+    if (!isFirebaseConfigured) {
+        return "QuizPreet";
+    }
     try {
         const docRef = doc(db, "adminSetting", "appDetails");
         const docSnap = await getDoc(docRef);
-        return (docSnap.exists() && docSnap.data().appName) ? docSnap.data().appName : "Aplikasi Kuis Sejarah";
+        return (docSnap.exists() && docSnap.data().appName) ? docSnap.data().appName : "QuizPreet";
     } catch (error) {
         console.error("Error getting app name:", error);
-        throw error;
+        return "QuizPreet";
     }
 };
 

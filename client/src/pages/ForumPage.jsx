@@ -1,7 +1,6 @@
 // client/src/pages/ForumPage.jsx
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import SubNavForum from '../components/SubNavForum'; 
 import styles from './ForumPage.module.css';
@@ -13,14 +12,14 @@ import html2canvas from 'html2canvas';
 import { Document, Page, pdfjs } from 'react-pdf';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
+import { useSocket } from '../contexts/SocketContext';
 
-// IMPORT UTAMA DARI STRUKTUR LAMA KAMU
+// IMPORT SUB-KOMKOMPONEN UI YANG BARU
 import ChapterList from '../components/ui/ChapterList';
 import PdfMateriReader from '../components/ui/PdfMateriReader';
 import LatihanSoalSection from '../components/ui/LatihanSoalSection';
+import MiniUlanganSection from '../components/ui/MiniUlanganSection';
 import ChatDashboardSection from '../components/ui/ChatDashboardSection';
-import AiTutorSection from '../components/ui/AiTutorSection';
-import Spinner from '../components/ui/Spinner'; // Pastikan Spinner di-import agar tidak crash!
 
 import { 
   FaPaperPlane, 
@@ -40,12 +39,10 @@ import {
 pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js`;
 
 const ForumPage = () => {
+  const { socket, onlineUserIds } = useSocket(); 
   const { currentUser } = useAuth();
-  const { subjectId, chapterId } = useParams();
-  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('materi');
   const [fullscreenLevel, setFullscreenLevel] = useState(0);
-  const [isExitingSafely, setIsExitingSafely] = useState(false);
 
   const [selectedSubject, setSelectedSubject] = useState(null);
   const [selectedChapter, setSelectedChapter] = useState(null);
@@ -65,7 +62,6 @@ const ForumPage = () => {
   // STATE MANAGEMENT TIMER PDF
   const [pdfPage, setPdfPage] = useState(1);
   const [numPages, setNumPages] = useState(null); 
-  const [pdfScale, setPdfScale] = useState(1.0);
   const [pageTimers, setPageTimers] = useState({}); 
   const [unlockedPages, setUnlockedPages] = useState({}); 
   const [canNextPdf, setCanNextPdf] = useState(false);
@@ -77,129 +73,151 @@ const ForumPage = () => {
   const [loadingChapters, setLoadingChapters] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
 
-  // State Manajemen Chat Global Realtime
+  // State Manajemen Chat Global Realtime (Dideklarasikan SEKALI di sini)
   const [chatMessages, setChatMessages] = useState([]);
   const [inputChat, setInputChat] = useState('');
   const chatEndRef = useRef(null);
 
-  const [allChapters, setAllChapters] = useState([]);
-  const [globalLoading, setGlobalLoading] = useState(true); // Mencegah bypass kedip layar
-  
-  const getChapterCount = (subId) => {
-    return allChapters.filter(ch => ch.subjectId === subId).length;
-  };
+  const [subjectCounts, setSubjectCounts] = useState(() => {
+    const savedCounts = localStorage.getItem('forum_subject_counts');
+    return savedCounts ? JSON.parse(savedCounts) : { mtk: 0, ipa: 0, ips: 0, inggris: 0, indonesia: 0 };
+  });
+
 
   const subjectsData = [
-    { id: 'mtk', name: 'Matematika', icon: <FaCalculator />, totalChapters: getChapterCount('mtk') },
-    { id: 'ipa', name: 'Ilmu Pengetahuan Alam', icon: <FaFlask />, totalChapters: getChapterCount('ipa') },
-    { id: 'ips', name: 'Ilmu Pengetahuan Sosial', icon: <FaEarthAsia />, totalChapters: getChapterCount('ips') },
-    { id: 'inggris', name: 'Bahasa Inggris', icon: <FaLanguage />, totalChapters: getChapterCount('inggris') },
-    { id: 'indonesia', name: 'Bahasa Indonesia', icon: <FaFont />, totalChapters: getChapterCount('indonesia') }
+    { id: 'mtk', name: 'Matematika', icon: <FaCalculator />, totalChapters: subjectCounts.mtk },
+    { id: 'ipa', name: 'Ilmu Pengetahuan Alam', icon: <FaFlask />, totalChapters: subjectCounts.ipa },
+    { id: 'ips', name: 'Ilmu Pengetahuan Sosial', icon: <FaEarthAsia />, totalChapters: subjectCounts.ips },
+    { id: 'inggris', name: 'Bahasa Inggris', icon: <FaLanguage />, totalChapters: subjectCounts.inggris },
+    { id: 'indonesia', name: 'Bahasa Indonesia', icon: <FaFont />, totalChapters: subjectCounts.indonesia }
   ];
 
-  // Efek status online global
+  // Listen data chat global secara realtime dari Firestore
   useEffect(() => {
-    if (!currentUser?.uid) return;
-    const userDocRef = doc(db, 'users', currentUser.uid);
-    updateDoc(userDocRef, {
-      isOnline: true,
-      lastActive: serverTimestamp()
-    }).catch((err) => console.error("Gagal update status online global:", err));
+    if (activeTab !== 'chat') return;
 
-    return () => {
-      updateDoc(userDocRef, {
-        isOnline: false,
-        lastActive: serverTimestamp()
-      }).catch((err) => console.error("Gagal update status offline global:", err));
+    const chatQuery = query(
+      collection(db, 'global_chats'),
+      orderBy('createdAt', 'asc')
+    );
+
+    const unsubscribe = onSnapshot(chatQuery, (snapshot) => {
+      const messages = snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      setChatMessages(messages);
+    }, (error) => {
+      console.error("Error listen chat:", error);
+      toast.error("Gagal memuat obrolan realtime");
+    });
+
+    return () => unsubscribe();
+  }, [activeTab]);
+
+  // Fungsi Kirim Chat Global ke Firestore
+  const handleSendChat = async (e) => {
+  e.preventDefault();
+  if (!inputChat.trim()) return;
+
+  // Validasi awal di client: Tolak jika user belum login/guest demi keamanan
+  if (!currentUser?.uid) {
+    toast.error("Kamu harus login terlebih dahulu untuk mengirim pesan!");
+    return;
+  }
+
+  try {
+    const msgData = {
+      text: inputChat.trim(),
+      uid: currentUser.uid,                         // Pastikan mengambil UID asli user yang login
+      username: currentUser?.username || 'user',
+      displayName: currentUser?.displayName || 'Siswa',
+      createdAt: serverTimestamp()                   // Menggunakan waktu server, anti-manipulasi waktu lokal HP
     };
-  }, [currentUser?.uid]);
 
-  // Load awal data seluruh bab dari Firestore
+    setInputChat(''); // Reset input secepatnya di UI demi pengalaman pengguna yang responsif
+    
+    // Menggunakan addDoc langsung ke koleksi agar otomatis generate ID dokumen yang acak dan unik
+    await addDoc(collection(db, 'global_chats'), msgData);
+  } catch (err) {
+    console.error("Error sending chat:", err);
+    toast.error("Gagal mengirim pesan");
+  }
+};
+
+  // Sync cache data jumlah bab dari Firestore/LocalStorage
   useEffect(() => {
-    const fetchAllChaptersForCount = async () => {
+    const syncForumCache = async () => {
       try {
-        const querySnapshot = await getDocs(collection(db, 'chapters'));
-        const chapterList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        setAllChapters(chapterList);
+        const metaQ = query(collection(db, 'metadata'), where('__name__', '==', 'forum_version'));
+        const metaSnap = await getDocs(metaQ);
+        
+        let serverVersion = 0;
+        if (!metaSnap.empty) {
+          serverVersion = metaSnap.docs[0].data().version || 0;
+        }
+
+        const localVersion = parseInt(localStorage.getItem('forum_data_version') || '-1');
+
+        if (serverVersion > localVersion || localVersion === -1) {
+          const chaptersSnapshot = await getDocs(collection(db, 'chapters'));
+          const counts = { mtk: 0, ipa: 0, ips: 0, inggris: 0, indonesia: 0 };
+          
+          chaptersSnapshot.forEach((doc) => {
+            const data = doc.data();
+            if (data.subjectId && counts[data.subjectId] !== undefined) {
+              counts[data.subjectId] += 1;
+            }
+          });
+
+          setSubjectCounts(counts);
+          localStorage.setItem('forum_subject_counts', JSON.stringify(counts));
+          localStorage.setItem('forum_data_version', serverVersion.toString());
+        }
       } catch (error) {
-        console.error("Gagal menarik data bab untuk dihitung:", error);
-      } finally {
-        setGlobalLoading(false);
+        console.error("Gagal sinkronisasi cache forum:", error);
       }
     };
-    fetchAllChaptersForCount();
+    syncForumCache();
   }, []);
 
-  // VALIDASI UTAMA KEAMANAN TEMBAK URL BYPASS BAB
+  // Auto-scroll ke bawah saat chat baru masuk atau saat berpindah ke tab chat
   useEffect(() => {
-    if (globalLoading || allChapters.length === 0) return;
-
-    // Kasus 1: Jika tidak ada subjectId di URL (Akses /forum utama)
-    if (!subjectId) {
-      setSelectedSubject(null);
-      setSelectedChapter(null);
-      setFullscreenLevel(0);
-      return;
+    if (chatEndRef.current) {
+      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
+  }, [chatMessages, activeTab]);
 
-    // Cari kesesuaian data mapel berdasarkan URL
-    const foundSubject = subjectsData.find(sub => sub.id === subjectId);
-    if (!foundSubject) {
-      toast.error("Mata pelajaran tidak ditemukan");
-      navigate('/forum');
-      return;
-    }
-
-    setSelectedSubject(foundSubject);
-
-    // Kasus 2: Jika ada subjectId tapi TIDAK ADA chapterId (Akses /forum/list/mtk)
-    if (!chapterId) {
-      setSelectedChapter(null);
-      setFullscreenLevel(1); 
+  const fetchChaptersFromFirestore = async (subjectId) => {
+    setLoadingChapters(true);
+    try {
+      const q = query(collection(db, 'chapters'), where('subjectId', '==', subjectId));
+      const querySnapshot = await getDocs(q);
       
-      if (document.fullscreenElement || document.webkitFullscreenElement) {
-        document.exitFullscreen().catch((err) => console.log(err));
-      }
-      return;
+      const fetchedChapters = querySnapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+
+      fetchedChapters.sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+      setChapters(fetchedChapters);
+    } catch (error) {
+      console.error("Error loading chapters:", error);
+      toast.error("Gagal mengambil data bab.");
+    } finally {
+      setLoadingChapters(false);
     }
+  };
 
-    // Kasus 3: Jika ada subjectId DAN ada chapterId (User nembak rute spesifik)
-    const foundChapter = allChapters.find(ch => ch.id === chapterId);
-    
-    if (foundChapter) {
-      const targetOrder = Number(foundChapter.order || 0);
-      
-      // SISTEM VALIDASI KEAMANAN URL BYPASS
-      // Jika order bab yang dibuka lebih tinggi dari progres maksimal + 1 bab yang diunlock (jika bab 1 siap, maka bab 2 unlock (maxCompletedOrder + 1))
-      if (maxCompletedOrder > 0 && targetOrder > (maxCompletedOrder + 1)) {
-        toast.error("Eitss Gak Bisa ya! Selesaikan bab sebelumnya dulu!");
-        navigate(`/forum/list/${subjectId}`); // Kick kembali ke daftar bab
-        return;
-      }
-
-      setSelectedChapter(foundChapter);
-      setFullscreenLevel(2); 
-    } else {
-      toast.error("Bab materi tidak ditemukan");
-      navigate(`/forum/list/${subjectId}`);
-    }
-  }, [subjectId, chapterId, allChapters, maxCompletedOrder, globalLoading]); 
-
-  // Ambil data progres belajar pengguna secara realtime / berkala
   useEffect(() => {
     const fetchUserProgress = async () => {
       if (!currentUser?.uid || !selectedSubject) return;
       try {
         const progressRef = doc(db, "userProgress", currentUser.uid);
         const progressSnap = await getDoc(progressRef);
-        if (progressSnap.exists()) {
-          const data = progressSnap.data();
-          const mapelProgress = data[selectedSubject.id];
-          if (mapelProgress && mapelProgress.order !== undefined) {
-            setMaxCompletedOrder(Number(mapelProgress.order));
-          } else {
-            setMaxCompletedOrder(0);
-          }
+        
+        if (progressSnap.exists() && progressSnap.data()[selectedSubject.id] !== undefined) {
+          setMaxCompletedOrder(Number(progressSnap.data()[selectedSubject.id] || 0));
         } else {
           setMaxCompletedOrder(0);
         }
@@ -207,30 +225,9 @@ const ForumPage = () => {
         console.error("Gagal mengambil progres belajar:", err);
       }
     };
+
     fetchUserProgress();
-  }, [currentUser, selectedSubject]);
-
-  // Tarik daftar bab berdasarkan mapel aktif
-  useEffect(() => {
-    const fetchChaptersFromFirestore = async (subId) => {
-      setLoadingChapters(true);
-      try {
-        const q = query(collection(db, 'chapters'), where('subjectId', '==', subId));
-        const querySnapshot = await getDocs(q);
-        const fetchedChapters = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        fetchedChapters.sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
-        setChapters(fetchedChapters);
-      } catch (error) {
-        console.error("Error loading chapters:", error);
-      } finally {
-        setLoadingChapters(false);
-      }
-    };
-
-    if (selectedSubject) {
-      fetchChaptersFromFirestore(selectedSubject.id);
-    }
-  }, [selectedSubject]);
+  }, [currentUser, selectedSubject, activeMateriSubTab]);
 
   useEffect(() => {
     if (selectedChapter) {
@@ -239,53 +236,16 @@ const ForumPage = () => {
     }
   }, [selectedChapter, maxCompletedOrder]);
 
-  // Listener Chat Realtime
   useEffect(() => {
-    if (activeTab !== 'chat') return;
-    const chatQuery = query(collection(db, 'global_chats'), orderBy('createdAt', 'asc'));
-    const unsubscribe = onSnapshot(chatQuery, (snapshot) => {
-      const messages = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setChatMessages(messages);
-    }, (error) => {
-      console.error("Error listen chat:", error);
-    });
-    return () => unsubscribe();
-  }, [activeTab]);
-
-  const handleSendChat = async (e) => {
-    e.preventDefault();
-    if (!inputChat.trim()) return;
-    if (!currentUser?.uid) {
-      toast.error("Kamu harus login terlebih dahulu untuk mengirim pesan!");
-      return;
+    if (selectedSubject) {
+      fetchChaptersFromFirestore(selectedSubject.id);
     }
-    try {
-      const msgData = {
-        text: inputChat.trim(),
-        uid: currentUser.uid,                         
-        username: currentUser?.username || 'user',
-        displayName: currentUser?.displayName || 'Siswa',
-        photoURL: currentUser?.photoURL || '',        
-        activeBorder: currentUser?.activeBorder || 'borderNormal', 
-        createdAt: serverTimestamp()                   
-      };
-      setInputChat(''); 
-      await addDoc(collection(db, 'global_chats'), msgData);
-    } catch (err) {
-      console.error("Error sending chat:", err);
-    }
-  };
+  }, [selectedSubject]);
 
-  useEffect(() => {
-    if (chatEndRef.current) {
-      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [chatMessages, activeTab]);
-
-  // Menyembunyikan Navbar Utama & Footer layout bawaan saat full screen pembelajaran
   useEffect(() => {
     const mainNavbar = document.querySelector('header');
     const bottomNav = document.querySelector('footer');
+
     if (fullscreenLevel >= 1) {
       if (mainNavbar) mainNavbar.style.display = 'none';
       if (bottomNav) bottomNav.style.display = 'none';
@@ -293,15 +253,16 @@ const ForumPage = () => {
       if (mainNavbar) mainNavbar.style.display = '';
       if (bottomNav) bottomNav.style.display = '';
     }
+
     return () => {
       if (mainNavbar) mainNavbar.style.display = '';
       if (bottomNav) bottomNav.style.display = '';
     };
   }, [fullscreenLevel]);
 
-  // Mengatur Timer Kuncian Halaman Pembaca PDF Modul Bacaan
   useEffect(() => {
     if (activeTab === 'materi' && selectedChapter && activeMateriSubTab === 'pdf') {
+      
       if (hasCompletedThisChapterBefore) {
         setCanNextPdf(true);
         if (pageTimers[pdfPage] !== 0) {
@@ -309,15 +270,18 @@ const ForumPage = () => {
         }
         return;
       }
+
       if (pageTimers[pdfPage] === undefined) {
         setPageTimers(prev => ({ ...prev, [pdfPage]: 10 }));
         setCanNextPdf(false);
         return;
       }
+
       if (unlockedPages[pdfPage]) {
         setCanNextPdf(true);
         return;
       }
+
       if (pageTimers[pdfPage] > 0) {
         setCanNextPdf(false);
         const interval = setInterval(() => {
@@ -332,6 +296,7 @@ const ForumPage = () => {
             return { ...prev, [pdfPage]: currentSeconds - 1 };
           });
         }, 1000);
+
         return () => clearInterval(interval);
       } else {
         setCanNextPdf(true);
@@ -339,27 +304,34 @@ const ForumPage = () => {
     }
   }, [pdfPage, selectedChapter, activeMateriSubTab, activeTab, pageTimers, unlockedPages, hasCompletedThisChapterBefore]);
 
-  // Deteksi Perubahan Kunci Fullscreen Esc Perangkat
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      if (!document.fullscreenElement && !document.webkitFullscreenElement && fullscreenLevel === 2) {
-        if (isExitingSafely) {
-          setIsExitingSafely(false); 
-          return;
-        }
+    const handleBeforePopState = () => {
+      if (fullscreenLevel === 2) {
+        window.history.pushState(null, null, window.location.pathname);
         setShowExitModal(true);
       }
     };
 
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement && !document.webkitFullscreenElement && fullscreenLevel === 2) {
+        setShowExitModal(true);
+      }
+    };
+
+    if (fullscreenLevel === 2) {
+      window.history.pushState(null, null, window.location.pathname);
+      window.addEventListener('popstate', handleBeforePopState);
+      document.addEventListener('fullscreenchange', handleFullscreenChange);
+      document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    }
+
     return () => {
+      window.removeEventListener('popstate', handleBeforePopState);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
     };
-  }, [fullscreenLevel, isExitingSafely]);
-
-  // Efek Timer Hitung Mundur Lembaran Ujian
+  }, [fullscreenLevel]);
+  
   useEffect(() => {
     let interval;
     if (activeMateriSubTab === 'ulangan' && isUjianStarted && ujianTimer > 0 && !showUjianResultModal) {
@@ -376,13 +348,12 @@ const ForumPage = () => {
     }
     return () => clearInterval(interval);
   }, [isUjianStarted, ujianTimer, activeMateriSubTab, showUjianResultModal]);
-  
+
   const formatUjianTime = (seconds) => {
-  const h = Math.floor(seconds / 3600).toString().padStart(2, '0');
-  const m = Math.floor((seconds % 3600) / 60).toString().padStart(2, '0');
-  const s = (seconds % 60).toString().padStart(2, '0');
-  return `${h}:${m}:${s}`;
-};
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
 
   const handleFinishUjian = async (isTimeUp = false) => {
     const soalList = selectedChapter.miniUlangan || [];
@@ -391,15 +362,20 @@ const ForumPage = () => {
     let benar = 0;
     soalList.forEach((soal, idx) => {
       const qId = soal.id || idx;
-      if (selectedUjianAns[qId] === soal.answer) benar++;
+      if (selectedUjianAns[qId] === soal.answer) {
+        benar++;
+      }
     });
 
     const finalScore = Math.round((benar / soalList.length) * 100);
     setUjianScore(finalScore);
+    
     const lulus = finalScore >= 75; 
     setIsLulusUjian(lulus);
 
-    if (isTimeUp) toast.error("Waktu ujian habis! Jawaban kamu otomatis dikirim.");
+    if (isTimeUp) {
+      toast.error("Waktu ujian habis! Jawaban kamu otomatis dikirim.");
+    }
 
     if (lulus && currentUser?.uid && selectedSubject) {
       const currentOrder = Number(selectedChapter.order || 0);
@@ -409,30 +385,30 @@ const ForumPage = () => {
       try {
         if (!hasCompletedThisChapterBefore) {
           if (currentOrder > maxCompletedOrder) {
-            await updateDoc(progressRef, {
-              [`${selectedSubject.id}.order`]: currentOrder,
-              [`${selectedSubject.id}.time`]: serverTimestamp()
-            }).catch(async (err) => {
-              if (err.code === 'not-found') {
-                await setDoc(progressRef, {
-                  [selectedSubject.id]: { order: currentOrder, time: serverTimestamp() }
-                }, { merge: true });
-              } else {
-                throw err;
-              }
-            });
+            await setDoc(progressRef, {
+              [selectedSubject.id]: currentOrder
+            }, { merge: true });
             setMaxCompletedOrder(currentOrder);
           }
-          await updateDoc(userRef, { koin: increment(5), exp: increment(20) });
+
+          await updateDoc(userRef, {
+            koin: increment(5),
+            exp: increment(20)
+          });
+          
           toast.success("Selamat! Bab diselesaikan dan Hadiah Utama diklaim!");
         } else {
-          await updateDoc(userRef, { exp: increment(4) });
+          await updateDoc(userRef, {
+            exp: increment(4) 
+          });
           toast.success("Review Selesai! Kamu mendapatkan tambahan bonus +4 EXP");
         }
       } catch (err) {
         console.error("Gagal mengupdate reward ke database:", err);
+        toast.error("Gagal memperbarui progres kuncian.");
       }
     }
+
     setShowUjianResultModal(true);
   };
 
@@ -440,25 +416,38 @@ const ForumPage = () => {
     if (!ujianCardRef.current) return;
     try {
       toast.loading("Menyiapkan lembar juara untuk dibagikan...", { id: 'share-load' });
-      const canvas = await html2canvas(ujianCardRef.current, { useCORS: true, backgroundColor: "#1e293b" });
+      const canvas = await html2canvas(ujianCardRef.current, {
+        useCORS: true,
+        backgroundColor: "#1e293b" 
+      });
+      
       canvas.toBlob(async (blob) => {
         if (!blob) {
           toast.error("Gagal memproses gambar share.", { id: 'share-load' });
           return;
         }
+
         const fileData = new File([blob], `Hasil_Ujian_${selectedChapter.order}.png`, { type: "image/png" });
         const captionText = `*Selangkah lebih dekat jadi juara!*\nPaham materinya, Menang Olimpiade-nya.\n\nYang mau nyusul dapet medali, mending latihan juga di https://qp.tun.asia`;
 
         if (navigator.canShare && navigator.canShare({ files: [fileData] })) {
           try {
-            await navigator.share({ files: [fileData], title: 'Hasil Mini Ulangan Quizpride', text: captionText });
+            await navigator.share({
+              files: [fileData],
+              title: 'Hasil Mini Ulangan Quizpreet',
+              text: captionText
+            });
             toast.success("Berhasil di bagikan!", { id: 'share-load' });
           } catch (shareErr) {
+            console.log("Share dibatalkan atau terkendala:", shareErr);
             toast.dismiss('share-load');
           }
         } else {
           try {
-            await navigator.share({ title: 'Hasil Mini Ulangan Quizpride', text: captionText });
+            await navigator.share({
+              title: 'Hasil Mini Ulangan Quizpreet',
+              text: captionText
+            });
             toast.success("Berhasil membagikan teks caption!", { id: 'share-load' });
           } catch (txtErr) {
             const imageUri = canvas.toDataURL("image/png");
@@ -466,11 +455,13 @@ const ForumPage = () => {
             link.href = imageUri;
             link.download = `Hasil_Ujian_${selectedChapter.order}.png`;
             link.click();
-            toast.success("Gambar berhasil di-download!", { id: 'share-load' });
+            toast.success("Gawai tidak mendukung share langsung. Gambar berhasil di-download!", { id: 'share-load' });
           }
         }
       }, "image/png");
+
     } catch (err) {
+      console.error(err);
       toast.error("Gagal memproses share sistem.", { id: 'share-load' });
     }
   };
@@ -478,14 +469,34 @@ const ForumPage = () => {
   const handleBackFromChapter = () => { setShowExitModal(true); };
   
   const confirmExitChapter = () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      if (document.exitFullscreen) {
+        document.exitFullscreen().catch((err) => console.log(err));
+      }
+    }
     setShowExitModal(false);
-    navigate(`/forum/list/${subjectId}`);
+    setSelectedChapter(null);
+    setPageTimers({});
+    setUnlockedPages({});
+    setNumPages(null);
+    setFullscreenLevel(1); 
+    window.history.go(-1); 
   };
 
-  const handleBackFromSubject = () => { navigate('/forum'); };
-  const handleSelectSubject = (sub) => { navigate(`/forum/list/${sub.id}`); };
+  const handleBackFromSubject = () => {
+    setSelectedSubject(null);
+    setSelectedChapter(null);
+    setChapters([]);
+    setFullscreenLevel(0); 
+  };
+
+  const handleSelectSubject = (sub) => {
+    setSelectedSubject(sub);
+    setFullscreenLevel(1);
+  };
 
   const handleSelectChapter = (ch) => {
+    setSelectedChapter(ch);
     setPdfPage(1);
     setNumPages(null);
     setPageTimers({ 1: 10 });
@@ -493,9 +504,10 @@ const ForumPage = () => {
     setActiveMateriSubTab('pdf');
     setSelectedLatihanAns({});
     setShowPembahasan({});
+    setFullscreenLevel(2);
     setCurrentLatihanIdx(0);
 
-    navigate(`/forum/list/${subjectId}/${ch.id}`);
+    window.history.pushState(null, null, window.location.pathname);
 
     const element = document.documentElement;
     if (element.requestFullscreen) {
@@ -503,7 +515,9 @@ const ForumPage = () => {
     }
   };
 
-  const onDocumentLoadSuccess = ({ numPages }) => { setNumPages(numPages); };
+  const onDocumentLoadSuccess = ({ numPages }) => {
+    setNumPages(numPages);
+  };
 
   const handleLatihanAnswer = (qId, option, correct) => {
     setSelectedLatihanAns(prev => ({ ...prev, [qId]: option }));
@@ -512,18 +526,17 @@ const ForumPage = () => {
     else toast.error("Coba baca pembahasannya yuk!");
   };
 
-  if (globalLoading) {
-    return <Spinner />;
-  }
-
   return (
     <div className={`${styles.forumWrapperPage} ${fullscreenLevel >= 1 ? styles.fullscreenOverlayMode : ''}`}>
+      
+      {/* LEVEL 0: TABS PLATFORM */}
       {fullscreenLevel === 0 && (
         <div style={{ width: '100%', flexShrink: 0 }}>
           <SubNavForum activeTab={activeTab} setActiveTab={setActiveTab} />
         </div>
       )}
 
+      {/* LEVEL 1: DAFTAR BAB */}
       {fullscreenLevel === 1 && selectedSubject && (
         <ChapterList 
           selectedSubject={selectedSubject}
@@ -535,13 +548,18 @@ const ForumPage = () => {
         />
       )}
 
+      {/* PANEL LEVEL 0 & LEVEL 2 */}
       {fullscreenLevel !== 1 && (
         <div className={styles.hubContentPanel}>
+          
+          {/* TAB MATERI */}
           {activeTab === 'materi' && (
             <div className={styles.materiInnerLayout}>
+              
+              {/* LEVEL 0: DAFTAR MATA PELAJARAN */}
               {fullscreenLevel === 0 && !selectedSubject && (
                 <div className={styles.selectionStandardGrid}>
-                  <h3 className={styles.sectionHeaderTitle}>Mata Pelajaran Materi</h3>
+                  <h3 className={styles.sectionHeaderTitle}>Mata Pelajaran Utama</h3>
                   <div className={styles.subjectBoxRow}>
                     {subjectsData.map(sub => (
                       <div key={sub.id} className={styles.subjectCardRow} onClick={() => handleSelectSubject(sub)}>
@@ -557,10 +575,11 @@ const ForumPage = () => {
                 </div>
               )}
 
+              {/* LEVEL 2: IMMERSIVE LEARNING AREA */}
               {fullscreenLevel === 2 && selectedChapter && (
                 <div className={styles.chapterReaderFullscreenView}>
                   <div className={styles.chapterReaderHeader}>
-                    <button onClick={handleBackFromChapter} className={styles.readerExitBtn}><FaArrowLeft /> Keluar</button>
+                    <button onClick={handleBackFromChapter} className={styles.readerExitBtn}><FaArrowLeft /> Keluar Bab</button>
                     <div className={styles.readerHeaderTitles}>
                       <span>
                         {selectedSubject?.name.includes("Alam") ? "IPA" : 
@@ -571,6 +590,7 @@ const ForumPage = () => {
                     </div>
                   </div>
 
+                  {/* TIMELINE PROGRESS BAR */}
                   {(() => {
                     let customProgress = 0;
                     if (activeMateriSubTab === 'pdf' && numPages) {
@@ -584,6 +604,7 @@ const ForumPage = () => {
                     }
 
                     const percentageWidth = (customProgress / 60) * 100;
+
                     if (customProgress === 20 && activeMateriSubTab === 'pdf' && unlockedPages[numPages]) {
                       setTimeout(() => setActiveMateriSubTab('latihan'), 600);
                     }
@@ -592,25 +613,32 @@ const ForumPage = () => {
                       <div className={styles.timelineContainer}>
                         <div className={styles.timelineTrack}>
                           <div className={styles.timelineFillActive} style={{ width: `${percentageWidth}%` }}></div>
+
                           <div className={`${styles.checkpointNode} ${customProgress >= 20 ? styles.nodeActive : styles.nodeDisabled}`} style={{ left: '33.33%' }}>
                             <div className={styles.nodeIconBox}><FaBookOpen /></div>
                             <span className={styles.nodeLabel}>Materi</span>
                           </div>
+
                           <div className={`${styles.checkpointNode} ${customProgress >= 40 ? styles.nodeActive : customProgress >= 20 ? styles.nodeUnlockedButNotDone : styles.nodeDisabled}`} style={{ left: '66.66%' }}>
                             <div className={styles.nodeIconBox}><FaLightbulb /></div>
                             <span className={styles.nodeLabel}>Latihan</span>
                           </div>
+
                           <div className={`${styles.checkpointNode} ${customProgress >= 60 ? styles.nodeActive : customProgress >= 40 ? styles.nodeUnlockedButNotDone : styles.nodeDisabled}`} style={{ left: '100%', transform: 'translate(-100%, -50%)' }}>
                             <div className={styles.nodeIconBox}><FaGraduationCap /></div>
                             <span className={styles.nodeLabel}>Ulangan</span>
                           </div>
                         </div>
-                        <div className={styles.timelineStatusText}>Progres Belajar: <strong>{customProgress}</strong> / 60</div>
+                        <div className={styles.timelineStatusText}>
+                          Progres Belajar: <strong>{customProgress}</strong> / 60
+                        </div>
                       </div>
                     );
                   })()}
 
                   <div className={styles.readerScrollableCoreBody}>
+                    
+                    {/* SUB-TAB 1: PDF MATERIAL */}
                     {activeMateriSubTab === 'pdf' && (
                       <PdfMateriReader 
                         pdfUrl={selectedChapter.pdfUrl}
@@ -622,22 +650,25 @@ const ForumPage = () => {
                         canNextPdf={canNextPdf}
                         setPdfPage={setPdfPage}
                         setActiveMateriSubTab={setActiveMateriSubTab}
-                     scale={pdfScale}
-                     setScale={setPdfScale}
                       />
                     )}
 
-                    {(activeMateriSubTab === 'latihan' || activeMateriSubTab === 'ulangan') && (
+                    {/* SUB-TAB 2: LATIHAN SOAL */}
+                    {activeMateriSubTab === 'latihan' && (
                       <LatihanSoalSection 
-                        setIsExitingSafely={setIsExitingSafely}
-                        activeMateriSubTab={activeMateriSubTab}
-                        setActiveMateriSubTab={setActiveMateriSubTab}
                         latihanSoal={selectedChapter.latihanSoal}
                         currentLatihanIdx={currentLatihanIdx}
                         setCurrentLatihanIdx={setCurrentLatihanIdx}
                         selectedLatihanAns={selectedLatihanAns}
                         showPembahasan={showPembahasan}
                         handleLatihanAnswer={handleLatihanAnswer}
+                        setActiveMateriSubTab={setActiveMateriSubTab}
+                      />
+                    )}
+
+                    {/* SUB-TAB 3: MINI ULANGAN */}
+                    {activeMateriSubTab === 'ulangan' && (
+                      <MiniUlanganSection 
                         selectedChapter={selectedChapter}
                         isUjianStarted={isUjianStarted}
                         setIsUjianStarted={setIsUjianStarted}
@@ -663,12 +694,14 @@ const ForumPage = () => {
                         setShowUjianResultModal={setShowUjianResultModal}
                       />
                     )}
+
                   </div>
                 </div>
               )}
             </div>
           )}
 
+          {/* TAB CHAT GLOBAL */}
           {activeTab === 'chat' && (
             <ChatDashboardSection 
               currentUser={currentUser}
@@ -681,14 +714,15 @@ const ForumPage = () => {
                 setActiveTab('materi');
                 setFullscreenLevel(0);
               }}
+              socket={socket}
+              onlineUserIds={onlineUserIds}
             />
           )}
-          {activeTab === 'ai' && (
-    <AiTutorSection />
-  )}
+
         </div>
       )}
 
+      {/* CONFIRM EXIT MODAL */}
       {showExitModal && (
         <div className={styles.modalOverlay} onClick={() => setShowExitModal(false)}>
           <div className={styles.modalContentBox} onClick={(e) => e.stopPropagation()}>
@@ -702,7 +736,9 @@ const ForumPage = () => {
                   setShowExitModal(false);
                   if (!document.fullscreenElement && !document.webkitFullscreenElement) {
                     const element = document.documentElement;
-                    if (element.requestFullscreen) element.requestFullscreen().catch(() => {});
+                    if (element.requestFullscreen) {
+                      element.requestFullscreen().catch((err) => console.log(err));
+                    }
                   }
                 }}
               >
