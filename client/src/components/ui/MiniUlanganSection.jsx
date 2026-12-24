@@ -1,6 +1,7 @@
 // client/src/components/ui/MiniUlanganSection.jsx
 import React from 'react';
 import { FaGraduationCap, FaCircleCheck, FaClock, FaAward, FaLock, FaPaperPlane, FaFaceFrown, FaCoins, FaBolt, FaShareNodes } from 'react-icons/fa6';
+import RichMathContent from './RichMathContent';
 import styles from '../../pages/ForumPage.module.css';
 
 const MiniUlanganSection = ({
@@ -65,7 +66,7 @@ const MiniUlanganSection = ({
               const qId = soal.id || idx;
               return (
                 <div key={qId} className={styles.barisSoalPolos}>
-                  <p className={styles.teksSoalUjian}>{idx + 1}. {soal.question}</p>
+                  <p className={styles.teksSoalUjian}>{idx + 1}. <RichMathContent content={soal.question} inline /></p>
                   <div className={styles.pilihanUjianRow}>
                     {soal.options?.map(opt => {
                       const isChecked = selectedUjianAns[qId] === opt;
@@ -75,7 +76,7 @@ const MiniUlanganSection = ({
                           className={`${styles.btnOpsiUjianPolos} ${isChecked ? styles.btnOpsiUjianTerpilih : ''}`}
                           onClick={() => setSelectedUjianAns(prev => ({ ...prev, [qId]: opt }))}
                         >
-                          <span className={styles.bulatanCeklist}>{isChecked ? '●' : '○'}</span> {opt}
+                          <span className={styles.bulatanCeklist}>{isChecked ? '●' : '○'}</span> <RichMathContent content={opt} inline />
                         </button>
                       );
                     })}

@@ -1,116 +1,147 @@
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700&display=swap');
+/* client/src/index.css */
+/* Design tokens global QuizPride agar font, warna, radius, dan mode gelap selaras di seluruh halaman */
+
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700&display=swap');
 
 :root {
-  /* Primary & Branding */
-  --primary-color: #1e88e5; /* Biru yang kuat */
-  --primary-hover-color: #1976d2; /* Biru sedikit lebih gelap */
-  --primary-dark-color: #1565c0; /* Biru lebih gelap untuk gradien */
-  --primary-shadow-color: rgba(30, 136, 229, 0.25);
+  /* Typography */
+  --font-sans: 'Plus Jakarta Sans', 'Poppins', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  /* Primary & Branding (Modern QuizPride Blue) */
+  --primary-color: #1d90f5;
+  --primary-hover-color: #1182ed;
+  --primary-deep: #0284c7;
+  --primary-dark-color: #1565c0;
+  --primary-soft-bg: rgba(29, 144, 245, 0.12);
+  --primary-shadow-color: rgba(29, 144, 245, 0.25);
 
   /* Backgrounds */
-  --background-color: #f5f7fa; /* Abu-abu sangat terang */
-  --background-color-light: #f0f2f5; /* Sedikit lebih gelap dari background utama */
+  --background-color: #f6f9fe;
+  --background-color-light: #eef4fc;
   --sidebar-bg: #ffffff;
   --card-bg: #ffffff;
   --input-bg: #ffffff;
-  --disabled-bg: #e0e0e0;
-  
+  --disabled-bg: #e2e8f0;
+
   /* Text */
-  --text-color: #212529; /* Hitam pekat */
+  --text-color: #0f172a;
+  --text-color-muted: #64748b;
+  --text-color-subtle: #94a3b8;
   --text-color-light: #ffffff;
-  --text-color-subtle: #6c757d; /* Abu-abu untuk teks sekunder */
 
   /* Borders & Shadows */
-  --border-color: #dee2e6;
-  --shadow-color: rgba(0, 0, 0, 0.08);
+  --border-color: #e6edf6;
+  --shadow-color: rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 6px 20px -10px rgba(15, 23, 42, 0.08);
+  --shadow-hover: 0 14px 28px -12px rgba(29, 144, 245, 0.22);
+
+  /* Radius Scale */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  /* Layout Spacing */
+  --bottom-dock-clearance: 104px;
 
   /* Status Colors: Success */
-  --success-color: #28a745;
-  --success-dark-color: #218838;
-  --correct-bg: #d4edda;
-  --correct-border: #c3e6cb;
-  --correct-text: #155724;
+  --success-color: #16a34a;
+  --success-dark-color: #15803d;
+  --correct-bg: #dcfce7;
+  --correct-border: #86efac;
+  --correct-text: #166534;
+
+  /* Status Colors: Warning */
+  --warning-color: #f59e0b;
 
   /* Status Colors: Danger */
-  --danger-color: #dc3545;
-  --danger-dark-color: #c82333;
-  --danger-light-color: #f8d7da;
-  --danger-shadow-color: rgba(220, 53, 69, 0.25);
-  --incorrect-bg: #f8d7da;
-  --incorrect-border: #f5c6cb;
-  --incorrect-text: #721c24;
+  --danger-color: #ef4444;
+  --danger-dark-color: #dc2626;
+  --danger-light-color: #fee2e2;
+  --danger-shadow-color: rgba(239, 68, 68, 0.3);
+  --incorrect-bg: #fee2e2;
+  --incorrect-border: #fca5a5;
+  --incorrect-text: #991b1b;
 
   /* Utility & Secondary */
-  --secondary-bg: #6c757d;
-  --secondary-hover-bg: #5a6268;
+  --secondary-bg: #64748b;
+  --secondary-hover-bg: #475569;
 
   /* Modal */
-  --modal-overlay-bg: rgba(0, 0, 0, 0.5);
+  --modal-overlay-bg: rgba(15, 23, 42, 0.55);
 }
 
-[data-theme='dark'] {
+/* Sinkronisasi Mode Gelap (Navy Blue QuizPride) */
+[data-theme='dark'],
+.dark {
   /* Primary & Branding */
-  --primary-color: #1e88e5;
-  --primary-hover-color: #4dabf5;
-  --primary-dark-color: #1e88e5;
-  --primary-shadow-color: rgba(30, 136, 229, 0.3);
+  --primary-color: #38bdf8;
+  --primary-hover-color: #7dd3fc;
+  --primary-deep: #60a5fa;
+  --primary-dark-color: #0284c7;
+  --primary-soft-bg: rgba(56, 189, 248, 0.16);
+  --primary-shadow-color: rgba(56, 189, 248, 0.28);
 
   /* Backgrounds */
-  --background-color: #121212;
-  --background-color-light: #181818;
-  --sidebar-bg: #1e1e1e;
-  --card-bg: #1e1e1e;
-  --input-bg: #2a2a2a;
-  --disabled-bg: #3a3a3a;
-  
+  --background-color: #081120;
+  --background-color-light: #0c1629;
+  --sidebar-bg: #0c1629;
+  --card-bg: #0f1b31;
+  --input-bg: #13223b;
+  --disabled-bg: #1e293b;
+
   /* Text */
-  --text-color: #e0e0e0;
-  --text-color-light: #121212;
-  --text-color-subtle: #9e9e9e;
+  --text-color: #f1f5f9;
+  --text-color-muted: #94a3b8;
+  --text-color-subtle: #7c91ae;
+  --text-color-light: #081120;
 
   /* Borders & Shadows */
-  --border-color: #424242;
-  --shadow-color: rgba(0, 0, 0, 0.4);
+  --border-color: #1e3357;
+  --shadow-color: rgba(2, 6, 23, 0.65);
+  --shadow-card: 0 10px 24px -14px rgba(2, 6, 23, 0.65);
+  --shadow-hover: 0 14px 30px -14px rgba(56, 189, 248, 0.22);
 
   /* Status Colors: Success */
-  --success-color: #28a745;
-  --success-dark-color: #34c759;
-  --correct-bg: #2f4b26;
-  --correct-border: #385b2f;
-  --correct-text: #d4edda;
+  --success-color: #22c55e;
+  --success-dark-color: #4ade80;
+  --correct-bg: #064e3b;
+  --correct-border: #047857;
+  --correct-text: #a7f3d0;
 
   /* Status Colors: Danger */
-  --danger-color: #e53e3e;
-  --danger-dark-color: #ff4545;
-  --danger-light-color: #4b2026;
-  --danger-shadow-color: rgba(229, 62, 62, 0.3);
-  --incorrect-bg: #4b2026;
-  --incorrect-border: #5b2d30;
-  --incorrect-text: #f8d7da;
-  
+  --danger-color: #ef4444;
+  --danger-dark-color: #f87171;
+  --danger-light-color: #451a1a;
+  --danger-shadow-color: rgba(239, 68, 68, 0.32);
+  --incorrect-bg: #451a1a;
+  --incorrect-border: #7f1d1d;
+  --incorrect-text: #fca5a5;
+
   /* Utility & Secondary */
-  --secondary-bg: #4a4a4a;
-  --secondary-hover-bg: #5a5a5a;
+  --secondary-bg: #334155;
+  --secondary-hover-bg: #475569;
 
   /* Modal */
-  --modal-overlay-bg: rgba(0, 0, 0, 0.7);
+  --modal-overlay-bg: rgba(2, 6, 23, 0.72);
 }
 
-
+/* ==================== RESET & BASE ==================== */
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  -webkit-user-select: none;  /* Safari & Chrome Mobile (Android/iOS) */
-  -moz-user-select: none;     /* Firefox */
-  -ms-user-select: none;      /* IE/Edge */
-  user-select: none;          /* Standar CSS */
-  -webkit-touch-callout: none; /* Mematikan menu pop-up salin bawaan iOS/Android saat ditekan lama */
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
-/* PENGECUALIAN: Jika nanti ada elemen input atau textarea agar user tetap bisa mengetik */
-input, textarea {
+/* Izinkan seleksi teks hanya pada kolom input agar user tetap nyaman mengetik */
+input,
+textarea {
   -webkit-user-select: text;
   -moz-user-select: text;
   -ms-user-select: text;
@@ -122,41 +153,48 @@ body {
   min-height: 100vh;
   background-color: var(--background-color);
   color: var(--text-color);
-  font-family: 'Poppins', sans-serif;
-  line-height: 1.6;
+  font-family: var(--font-sans);
+  line-height: 1.5;
   font-weight: 400;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 0.3s ease, color 0.3s ease;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 a {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--primary-color);
   text-decoration: none;
   transition: color 0.2s ease;
 }
+
 a:hover {
   color: var(--primary-hover-color);
 }
 
 h1, h2, h3, h4, h5, h6 {
   margin-top: 0;
-  margin-bottom: 0.75rem;
-  font-weight: 600;
-  line-height: 1.2;
+  margin-bottom: 0.5rem;
+  font-weight: 700;
+  line-height: 1.25;
   color: var(--text-color);
 }
 
-h1 { font-size: 2rem; }
-h2 { font-size: 1.75rem; }
-h3 { font-size: 1.5rem; }
-h4 { font-size: 1.125rem; }
+h1 { font-size: 1.75rem; }
+h2 { font-size: 1.4rem; }
+h3 { font-size: 1.15rem; }
+h4 { font-size: 1rem; }
+
+button,
+input,
+textarea,
+select {
+  font-family: var(--font-sans);
+}
 
 button {
   cursor: pointer;
-  transition: all 0.2s ease;
-  font-family: 'Poppins', sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease, transform 0.16s ease;
 }

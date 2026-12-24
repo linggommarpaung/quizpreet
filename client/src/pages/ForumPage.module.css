@@ -2,19 +2,21 @@
 
 /* Kunci wrapper utama halaman forum pas satu layar penuh tanpa bisa di-scroll luar */
 .forumWrapperPage {
-  background-color: #f8fafc;
+  background-color: var(--background-color);
   position: absolute;
-  top: 60px;       /* Sesuaikan tinggi NAVBAR UTAMA atas kamu */
-  bottom: 60px;    /* Sesuaikan tinggi BOTTOM NAV bawah kamu */
+  top: 0;
+  bottom: 0;       /* Scroll clearance diatur di dalam list agar konten tampak di balik glass nav */
   left: 0;
   right: 0;
-  padding: 12px;
+  padding: max(16px, env(safe-area-inset-top)) 16px 0;
+  max-width: 720px;
+  margin: 0 auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  overflow: hidden; /* Mengunci total micro-scroll luar */
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  gap: 16px;
+  overflow: hidden;
+  font-family: var(--font-sans);
 }
 
 /* Mode pratinjau overlay bab full layar */
@@ -25,6 +27,8 @@
   bottom: 0 !important;
   left: 0;
   right: 0;
+  max-width: none;
+  margin: 0;
   height: 100dvh;
   padding: 0;
   overflow: hidden;
@@ -36,34 +40,38 @@
 /* SINKRONISASI DARKMODE GLOBAL */
 :global([data-theme='dark']) .forumWrapperPage,
 :global(.dark) .forumWrapperPage {
-  background-color: #0f172a;
+  background-color: #081120;
 }
 :global([data-theme='dark']) .fullscreenOverlayMode,
 :global(.dark) .fullscreenOverlayMode {
-  background-color: #0f172a;
+  background-color: #081120;
 }
 
-/* NAVBAR ATAS LEVEL 1 */
+/* NAVBAR ATAS LEVEL 1 & 2 */
 .customLevel1Navbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   background-color: #ffffff;
-  padding: 12px 16px;
+  padding: max(12px, env(safe-area-inset-top)) 16px 12px;
   border-bottom: 1px solid #e2e8f0;
   flex-shrink: 0;
 }
 
 :global([data-theme='dark']) .customLevel1Navbar,
 :global(.dark) .customLevel1Navbar {
-  background-color: #1e293b;
-  border-bottom: 1px solid #334155;
+  background-color: #0f1b31;
+  border-bottom: 1px solid #1e3357;
 }
 
 .navbarSubjectTitle {
   font-weight: 700;
   font-size: 0.95rem;
   color: #1e293b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 8px;
 }
 :global([data-theme='dark']) .navbarSubjectTitle,
 :global(.dark) .navbarSubjectTitle {
@@ -76,7 +84,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  min-height: 0; /* Pengunci flexbox paling krusial */
+  min-height: 0;
 }
 
 /* LAYOUT MATERI */
@@ -97,26 +105,35 @@
   min-height: 0;
 }
 
+.fullscreenOverlayMode .selectionStandardGrid {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 16px 0;
+  box-sizing: border-box;
+}
+
 .sectionHeaderTitle {
-  font-size: 0.95rem;
+  font-size: 1.05rem;
   font-weight: 800;
-  color: #1e293b;
-  margin: 4px 4px 10px 4px;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  margin: 2px 2px 12px;
   flex-shrink: 0;
 }
 :global([data-theme='dark']) .sectionHeaderTitle,
 :global(.dark) .sectionHeaderTitle {
-  color: #cbd5e1;
+  color: #f1f5f9;
 }
 
-/* 🔓 AREA KONTROLLER SCROLL INTERNAL (HANYA INI YANG BISA DI-SCROLL) */
+/* AREA KONTROLLER SCROLL INTERNAL */
 .subjectBoxRow, .chapterBoxStack {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  overflow-y: auto; 
-  padding: 4px;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 2px 2px 110px; /* Ruang aman untuk floating glass bottom dock */
   min-height: 0;
   -webkit-overflow-scrolling: touch;
 }
@@ -124,16 +141,25 @@
 /* ELEMEN CARD LIST DAFTAR BAB DAN MAPEL */
 .subjectCardRow, .chapterCardRow {
   background-color: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 14px;
+  border: 1px solid #e6edf6;
+  border-radius: 18px;
+  padding: 15px 16px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   cursor: pointer;
-  transition: transform 0.15s ease, background-color 0.15s ease;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 0.18s ease,
+              box-shadow 0.18s ease,
+              background-color 0.18s ease;
   flex-shrink: 0;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+  box-shadow: 0 4px 16px -10px rgba(15, 23, 42, 0.08);
+}
+
+.subjectCardRow:hover {
+  transform: translateY(-2px);
+  border-color: #93c5fd;
+  box-shadow: 0 12px 26px -14px rgba(29, 144, 245, 0.25);
 }
 
 .chapterCardRow {
@@ -141,48 +167,41 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding-right: 40px; /* Ruang untuk panah kanan */
+  padding-right: 40px;
 }
 
 :global([data-theme='dark']) .subjectCardRow,
 :global([data-theme='dark']) .chapterCardRow,
 :global(.dark) .subjectCardRow,
 :global(.dark) .chapterCardRow {
-  background-color: #1e293b;
-  border: 1px solid #334155;
+  background-color: #0f1b31;
+  border: 1px solid #1e3357;
 }
 
 .subjectCardRow:active, .chapterCardRow:active {
-  transform: scale(0.98);
-  background-color: #f1f5f9;
-}
-:global([data-theme='dark']) .subjectCardRow:active,
-:global([data-theme='dark']) .chapterCardRow:active,
-:global(.dark) .subjectCardRow:active,
-:global(.dark) .chapterCardRow:active {
-  background-color: #475569;
+  transform: scale(0.985);
 }
 
-/* IKON MATA PELAJARAN (BUANG --SECONDARY-BG MODE CERAH) */
+/* IKON MATA PELAJARAN */
 .subjectIconBox {
-  width: 46px;
-  height: 46px;
-  border-radius: 10px;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.25rem;
+  font-size: 1.28rem;
   flex-shrink: 0;
-  background-color: #f8fafc;
-  color: #2563eb;
-  border: 1px solid #e2e8f0;
+  background-color: #f8fbff;
+  color: #1d7bf5;
+  border: 1px solid #e6edf6;
 }
 
 :global([data-theme='dark']) .subjectIconBox,
 :global(.dark) .subjectIconBox {
-  background-color: #334155;
+  background-color: rgba(56, 189, 248, 0.12);
   color: #38bdf8;
-  border: 1px solid transparent;
+  border-color: #1e3357;
 }
 
 /* TOMBOL KEMBALI */
@@ -190,7 +209,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  border-radius: 8px;
+  border-radius: 10px;
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
@@ -201,18 +220,19 @@
 }
 :global([data-theme='dark']) .backToHubBtn,
 :global(.dark) .backToHubBtn {
-  background-color: #334155;
+  background-color: #1e293b;
   color: #f8fafc;
-  border: 1px solid #475569;
+  border: 1px solid #334155;
 }
 
 .subMetaData { flex: 1; }
-.subMetaData h4 { margin: 0 0 2px 0; font-size: 0.88rem; font-weight: 700; color: #1e293b; }
+.subMetaData h4 { margin: 0 0 2px 0; font-size: 0.96rem; font-weight: 800; color: #0f172a; }
 :global([data-theme='dark']) .subMetaData h4, :global(.dark) .subMetaData h4 { color: #f8fafc; }
-.subMetaData p { margin: 0; font-size: 0.72rem; color: #64748b; }
+.subMetaData p { margin: 0; font-size: 0.8rem; color: #64748b; font-weight: 500; }
 :global([data-theme='dark']) .subMetaData p, :global(.dark) .subMetaData p { color: #94a3b8; }
 
-.arrowChevronRight, .arrowCardIcon { color: #94a3b8; font-size: 0.8rem; flex-shrink: 0; }
+.arrowChevronRight, .arrowCardIcon { color: #94a3b8; font-size: 0.88rem; flex-shrink: 0; transition: transform 0.18s ease, color 0.18s ease; }
+.subjectCardRow:hover .arrowChevronRight { transform: translateX(3px); color: #1d7bf5; }
 .arrowCardIcon {
   position: absolute;
   right: 16px;

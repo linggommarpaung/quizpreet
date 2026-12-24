@@ -1,8 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
-import { db } from '../config/firebaseConfig';
-import { collectionGroup, onSnapshot, query, where } from 'firebase/firestore';
 import { SOCKET_URL } from '../config/socketConfig';
 
 const SocketContext = createContext(null);
@@ -38,55 +36,16 @@ export const SocketProvider = ({ children }) => {
       // Mengabarkan ke server mabar kalau user ini aktif di aplikasi
       socket.emit('user_online', {
         uid: currentUser.uid,
-        name: currentUser.displayName || 'Siswa'
+        name: currentUser.username || currentUser.name || 'Siswa'
       });
     }
   }, [socket, currentUser]);
 
-  // 3. Efek Menghitung Jumlah Pesan Masuk yang Belum Dibaca (Firestore Collection Group)
+  // 3. [DUMMY SEMENTARA] Pemantauan collectionGroup `messages` dinonaktifkan sementara
   useEffect(() => {
-    if (!currentUser) {
-      setTotalUnreadCount(0);
-      setUnreadPerUser({});
-      return;
-    }
-
-    // Menggunakan collectionGroup untuk men-scan seluruh sub-koleksi bernama 'messages'
-    const messagesQuery = query(
-      collectionGroup(db, 'messages'),
-      where('status', '==', 'sent')
-    );
-
-    const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
-      let total = 0;
-      const unreadMap = {};
-
-      snapshot.docs.forEach((docSnap) => {
-        const msgData = docSnap.data();
-        
-        // Pastikan pesan itu bukan dikirim oleh kita sendiri
-        if (msgData.uid !== currentUser.uid) {
-          // Cari tahu ID room-nya (didapat dari path: personal_chats/uidA_uidB/messages/msgId)
-          const pathSegments = docSnap.ref.path.split('/');
-          const roomId = pathSegments[1]; // Mengambil segmen 'uidA_uidB'
-
-          // Pastikan kita adalah bagian dari Room ID alfabetis ini
-          if (roomId.includes(currentUser.uid)) {
-            total += 1;
-            
-            // Ekstrak UID teman dari Room ID tersebut
-            const friendUid = roomId.replace(currentUser.uid, '').replace('_', '');
-            unreadMap[friendUid] = (unreadMap[friendUid] || 0) + 1;
-          }
-        }
-      });
-
-      setTotalUnreadCount(total);
-      setUnreadPerUser(unreadMap);
-    });
-
-    return () => unsubscribe();
-  }, [currentUser]);
+    setTotalUnreadCount(0);
+    setUnreadPerUser({});
+  }, [currentUser?.uid]);
 
   return (
     <SocketContext.Provider value={{ socket, onlineUserIds, totalUnreadCount, unreadPerUser }}>

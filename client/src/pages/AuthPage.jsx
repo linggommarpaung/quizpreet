@@ -1,48 +1,94 @@
 // client/src/pages/AuthPage.jsx
 
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { useGDPR } from '../contexts/GDPRContext'; // <-- Impor useGDPR
+import { useGDPR } from '../contexts/GDPRContext';
 import styles from './AuthPage.module.css';
 
-// Impor komponen form
 import LoginForm from '../components/ui/LoginForm';
 import SignupForm from '../components/ui/SignupForm';
 import ForgotPasswordForm from '../components/ui/ForgotPasswordForm';
+import EmailVerificationCard from '../components/ui/EmailVerificationCard';
 import Spinner from '../components/ui/Spinner';
 
-const AuthPage = () => {
-    const [authMode, setAuthMode] = useState('login'); 
-    const { requestConsent } = useGDPR(); // <-- Gunakan hook GDPR
+const HEADER_COPY = {
+    login: {
+        title: 'Selamat Datang!',
+        subtitle: 'Persiapkan diri untuk kompetisi olimpiade nasional tingkat tinggi.'
+    },
+    signup: {
+        title: 'Buat Akun',
+        subtitle: 'Persiapkan diri untuk kompetisi olimpiade nasional tingkat tinggi.'
+    },
+    forgot: {
+        title: 'Reset Password',
+        subtitle: 'Masukkan email Anda untuk menerima link reset password.'
+    }
+};
 
-    const { 
-        signInWithGoogle, 
+const AuthPage = () => {
+    const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup' | 'forgot' | 'verify'
+    const [verifyState, setVerifyState] = useState({ email: '', mode: 'signup' });
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const { requestConsent } = useGDPR();
+
+    const {
+        signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
         sendPasswordReset,
-        loading 
+        checkEmailVerification,
+        resendVerificationEmail,
+        signOut,
+        loading
     } = useAuth();
 
-    // Bungkus semua aksi otentikasi dengan `requestConsent`
+    const busy = loading || isSubmitting;
+
     const handleGoogleSignIn = () => {
+        if (busy) return;
         requestConsent(async () => {
+            setIsSubmitting(true);
             try {
                 await signInWithGoogle();
             } catch (error) {
-                console.error("Google Sign-In failed from AuthPage:", error);
+                console.error('Google Sign-In failed from AuthPage:', error);
+            } finally {
+                setIsSubmitting(false);
             }
         });
     };
 
     const handleEmailLogin = (email, password) => {
+        if (busy) return;
         requestConsent(async () => {
-            await signInWithEmail(email, password);
+            setIsSubmitting(true);
+            try {
+                const result = await signInWithEmail(email, password);
+                if (result?.status === 'unverified') {
+                    setVerifyState({ email: result.email || email, mode: 'login' });
+                    setAuthMode('verify');
+                }
+            } finally {
+                setIsSubmitting(false);
+            }
         });
     };
 
-    const handleEmailSignup = (email, password, displayName) => {
+    const handleEmailSignup = (email, password, fullName) => {
+        if (busy) return;
         requestConsent(async () => {
-            await signUpWithEmail(email, password, displayName);
+            setIsSubmitting(true);
+            try {
+                const result = await signUpWithEmail(email, password, fullName);
+                if (result?.status === 'verify_sent') {
+                    setVerifyState({ email: result.email || email, mode: 'signup' });
+                    setAuthMode('verify');
+                }
+            } finally {
+                setIsSubmitting(false);
+            }
         });
     };
 
@@ -51,15 +97,31 @@ const AuthPage = () => {
         setAuthMode('login');
     };
 
+    const handleBackToLoginFromVerify = async () => {
+        await signOut();
+        setAuthMode('login');
+    };
+
+    const currentHeader = HEADER_COPY[authMode] || HEADER_COPY.login;
+
     const renderForm = () => {
-        // Hapus logika yang menonaktifkan form
         switch (authMode) {
+            case 'verify':
+                return (
+                    <EmailVerificationCard
+                        email={verifyState.email}
+                        mode={verifyState.mode}
+                        onCheckVerified={checkEmailVerification}
+                        onResendEmail={resendVerificationEmail}
+                        onBackToLogin={handleBackToLoginFromVerify}
+                    />
+                );
             case 'signup':
                 return (
-                    <SignupForm 
+                    <SignupForm
                         onSubmit={handleEmailSignup}
                         onGoogleSignIn={handleGoogleSignIn}
-                        isLoading={loading}
+                        isLoading={busy}
                         onSwitchToLogin={() => setAuthMode('login')}
                     />
                 );
@@ -67,7 +129,7 @@ const AuthPage = () => {
                 return (
                     <ForgotPasswordForm
                         onSubmit={handlePasswordReset}
-                        isLoading={loading}
+                        isLoading={busy}
                         onSwitchToLogin={() => setAuthMode('login')}
                     />
                 );
@@ -77,7 +139,7 @@ const AuthPage = () => {
                     <LoginForm
                         onSubmit={handleEmailLogin}
                         onGoogleSignIn={handleGoogleSignIn}
-                        isLoading={loading}
+                        isLoading={busy}
                         onSwitchToSignup={() => setAuthMode('signup')}
                         onSwitchToForgotPassword={() => setAuthMode('forgot')}
                     />
@@ -87,21 +149,38 @@ const AuthPage = () => {
 
     return (
         <div className={styles.authPageContainer}>
-            {loading && <Spinner />}
-            <div className={styles.backgroundWave}></div>
+            {busy && <Spinner />}
+
+            <div className={styles.ambientLayer} aria-hidden="true">
+                <div className={`${styles.ambientOrb} ${styles.orbOne}`} />
+                <div className={`${styles.ambientOrb} ${styles.orbTwo}`} />
+            </div>
+
             <div className={styles.authCard}>
-                 <div className={styles.authHeader}>
-                    {authMode === 'login' && <h1>Selamat Datang!</h1>}
-                    {authMode === 'signup' && <h1>Buat Akun Baru</h1>}
-                    {authMode === 'forgot' && <h1>Reset Password Anda</h1>}
-                    <p>Mulai perjalanan kuis Anda untuk menjadi pahlawan kemerdekaan!</p>
+                <Link to="/" className={styles.brandMark} aria-label="Kembali ke beranda QuizPride">
+                    <img
+                        src="/quizpride-logo.png"
+                        alt="QuizPride"
+                        className={styles.brandLogo}
+                    />
+                </Link>
+
+                <div key={authMode} className={styles.modeTransition}>
+                    {authMode !== 'verify' && (
+                        <div className={styles.authHeader}>
+                            <h1>{currentHeader.title}</h1>
+                            <p>{currentHeader.subtitle}</p>
+                        </div>
+                    )}
+
+                    {renderForm()}
                 </div>
-                
-                {renderForm()}
-                
-                <div className={styles.footerText}>
-                    <p>Dengan melanjutkan, Anda menyetujui Ketentuan Layanan & Kebijakan Privasi kami.</p>
-                </div>
+
+                {authMode === 'login' && (
+                    <p className={styles.footerText}>
+                        Dengan melanjutkan, Anda menyetujui Ketentuan Layanan &amp; Kebijakan Privasi kami.
+                    </p>
+                )}
             </div>
         </div>
     );

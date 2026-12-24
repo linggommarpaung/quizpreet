@@ -1,47 +1,46 @@
-
 // client/src/contexts/AuthContext.jsx
 
-import React, { useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { auth, db, storage } from '../config/firebaseConfig';
 import {
   GoogleAuthProvider,
-  signInWithPopup, // <-- Menggunakan Popup lagi
+  EmailAuthProvider,
+  signInWithPopup,
   signOut as firebaseSignout,
   onAuthStateChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   sendEmailVerification,
   sendPasswordResetEmail,
-  linkWithCredential,
-  EmailAuthProvider,
   fetchSignInMethodsForEmail,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   updateProfile,
-  deleteUser, 
+  deleteUser,
 } from 'firebase/auth';
 import {
-    ref, 
-    uploadBytesResumable, 
-    getDownloadURL,
-    listAll,
-    deleteObject 
+  ref,
+  uploadBytesResumable,
+  getDownloadURL,
+  listAll,
+  deleteObject,
 } from 'firebase/storage';
-import { 
-    doc, 
-    setDoc, 
-    getDoc, 
-    serverTimestamp, 
-    updateDoc, 
-    collection, 
-    query, 
-    where, 
-    getDocs,
-    deleteDoc,
-    orderBy,
-    limit,
+import {
+  doc,
+  setDoc,
+  getDoc,
+  serverTimestamp,
+  updateDoc,
+  collection,
+  query,
+  where,
+  getDocs,
+  deleteDoc,
+  orderBy,
+  limit,
 } from 'firebase/firestore';
 import toast from 'react-hot-toast';
-import { v4 as uuidv4 } from 'uuid';
 
 const AuthContext = React.createContext();
 
@@ -49,13 +48,58 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
+// Membuat username unik dari 1 kata pertama nama lengkap + angka acak
+const generateBaseUsername = (fullName = '', email = '') => {
+  const source = (fullName || email.split('@')[0] || 'user').trim();
+  const firstWord = source
+    .split(/\s+/)[0]
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, 12);
+  const prefix = firstWord || 'user';
+  const digits = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}${digits}`;
+};
+
+const generateUniqueUsername = async (fullName, email) => {
+  const usersRef = collection(db, 'users');
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = generateBaseUsername(fullName, email);
+    try {
+      const snap = await getDocs(query(usersRef, where('username', '==', candidate), limit(1)));
+      if (snap.empty) return candidate;
+    } catch {
+      return candidate;
+    }
+  }
+  return `${generateBaseUsername(fullName, email)}${Date.now().toString().slice(-3)}`;
+};
+
+// Mengambil nama lengkap dari bagian sebelum '@' pada email (mis. budi.santoso@... -> Budi Santoso)
+const getNameFromEmail = (email = '') => {
+  const localPart = (email || '').split('@')[0] || '';
+  const cleaned = localPart.replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'Pelajar';
+  return cleaned
+    .split(' ')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+};
+
+const isGoogleAccount = (user) =>
+  Boolean(user?.providerData?.some((provider) => provider?.providerId === 'google.com'));
+
+const isUserAccountVerified = (user, forceVerified = false) =>
+  Boolean(forceVerified || user?.emailVerified || isGoogleAccount(user));
+
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
+  const inFlightUserDocsRef = useRef(new Map());
   const navigate = useNavigate();
 
-  // --- LOGIKA SINKRONISASI LEVEL PENGGUNA ---
+  // Sinkronisasi level pengguna berdasarkan streak
   const syncUserLevel = useCallback(async (user, userData) => {
     const currentStreak = userData.streak || 0;
     const currentLevel = userData.level || 1;
@@ -67,305 +111,504 @@ export function AuthProvider({ children }) {
         await updateDoc(userDocRef, { level: calculatedLevel });
         return { ...userData, level: calculatedLevel };
       } catch (error) {
-        console.error("Gagal menyinkronkan level pengguna:", error);
+        console.error('Gagal menyinkronkan level pengguna:', error);
         return userData;
       }
     }
     return userData;
   }, []);
 
+  // Buat atau perbarui dokumen pengguna sesuai skema terbaru di Firestore `users/{uid}`
+  const handleUserDocument = useCallback(async (user, fullName = null, options = {}) => {
+    if (!user) return null;
 
-  const handleUserDocument = useCallback(async (user, displayName = null) => {
-    if (!user) return;
-    const userDocRef = doc(db, 'users', user.uid);
-    const userDoc = await getDoc(userDocRef);
+    // Cegah pembuatan dokumen ganda saat onAuthStateChanged & signInWithGoogle berjalan bersamaan
+    const existingPromise = inFlightUserDocsRef.current.get(user.uid);
+    if (existingPromise) {
+      return existingPromise;
+    }
 
-    if (!userDoc.exists()) {
-      const username = user.email.split('@')[0] + `_${uuidv4().slice(0, 4)}`;
-      try {
-        await setDoc(userDocRef, {
+    const { forceVerified = false } = options;
+    const isGoogle = isGoogleAccount(user);
+    const verified = isUserAccountVerified(user, forceVerified);
+
+    const task = (async () => {
+      const userDocRef = doc(db, 'users', user.uid);
+      const userDoc = await getDoc(userDocRef);
+
+      if (!userDoc.exists()) {
+        // Khusus login Google, nama lengkap & username diambil dari email sesuai ketentuan
+        const resolvedName = (
+          isGoogle
+            ? getNameFromEmail(user.email)
+            : fullName || user.displayName || getNameFromEmail(user.email)
+        ).trim();
+        const username = await generateUniqueUsername(resolvedName, user.email);
+        const photoURL =
+          user.photoURL ||
+          `https://ui-avatars.com/api/?name=${encodeURIComponent(resolvedName)}&background=1d90f5&color=fff`;
+
+        const initialData = {
           uid: user.uid,
-          displayName: displayName || user.displayName || user.email.split('@')[0],
-          username: username,
+          name: resolvedName,
+          username,
           email: user.email,
-          photoURL: user.photoURL || `https://ui-avatars.com/api/?name=${displayName || user.email}`,
+          emailVerified: verified,
+          photoURL,
+          activeBorder: 'default',
+          ownedBorders: ['default'],
           createdAt: serverTimestamp(),
-          emailVerified: user.emailVerified,
-          score: 0,
           role: 'regular',
-          level: 1,      
-          streak: 0,     
-          diamonds: 0,   
-          hearts: 5,     
-        });
-      } catch (error) {
-        console.error("Gagal membuat dokumen pengguna:", error);
-        toast.error('Gagal menyimpan data pengguna.');
+          exp: 0,
+          koin: 0,
+          level: 1,
+          score: 0,
+          streak: 0,
+          isOnline: verified,
+          surveyCompleted: false,
+        };
+
+        try {
+          await setDoc(userDocRef, initialData);
+          if (isGoogle && auth.currentUser) {
+            updateProfile(auth.currentUser, { displayName: resolvedName }).catch(() => {});
+          }
+          return { ...initialData, _isNewUser: true };
+        } catch (error) {
+          console.error('Gagal membuat dokumen pengguna:', error);
+          toast.error('Gagal menyimpan data pengguna.');
+          return null;
+        }
+      } else {
+        const existingData = userDoc.data();
+        const updates = {
+          emailVerified: verified,
+          isOnline: verified,
+        };
+        // Migrasi halus jika dokumen lama masih memakai displayName tanpa field name
+        if (!existingData.name) {
+          updates.name =
+            existingData.displayName ||
+            (isGoogle ? getNameFromEmail(user.email) : user.displayName || getNameFromEmail(user.email));
+        }
+        if (!existingData.activeBorder) {
+          updates.activeBorder = 'default';
+        }
+        if (!Array.isArray(existingData.ownedBorders)) {
+          updates.ownedBorders = ['default'];
+        }
+        await updateDoc(userDocRef, updates);
+        return { ...existingData, ...updates, _isNewUser: false };
       }
-    } else {
-        await updateDoc(userDocRef, {
-            emailVerified: user.emailVerified,
-        });
+    })();
+
+    inFlightUserDocsRef.current.set(user.uid, task);
+    try {
+      return await task;
+    } finally {
+      inFlightUserDocsRef.current.delete(user.uid);
     }
   }, []);
 
   const refreshUserData = useCallback(async () => {
     const user = auth.currentUser;
-    if (user) {
-      const userDocRef = doc(db, 'users', user.uid);
-      const userDoc = await getDoc(userDocRef);
-      if (userDoc.exists()) {
-        let userData = userDoc.data();
-        const syncedUserData = await syncUserLevel(user, userData);
-        const freshData = { ...user, ...syncedUserData };
-        setCurrentUser(freshData);
-      }
-    } 
+    if (!user) return;
+    const userDocRef = doc(db, 'users', user.uid);
+    const userDoc = await getDoc(userDocRef);
+    if (userDoc.exists()) {
+      const userData = userDoc.data();
+      const syncedUserData = await syncUserLevel(user, userData);
+      setCurrentUser({
+        ...user,
+        ...syncedUserData,
+        name: syncedUserData.name || syncedUserData.displayName || user.displayName || '',
+      });
+    }
   }, [syncUserLevel]);
 
-  const signOut = useCallback(() => {
-    firebaseSignout(auth).then(() => {
+  const signOut = useCallback(async () => {
+    const uid = auth.currentUser?.uid;
+    if (uid) {
+      updateDoc(doc(db, 'users', uid), { isOnline: false }).catch(() => {});
+    }
+    try {
+      await firebaseSignout(auth);
       setCurrentUser(null);
       setIsEmailVerified(false);
       navigate('/');
       toast.success('Anda berhasil keluar.');
-    }).catch(() => {
-        toast.error('Gagal keluar.');
-    });
+    } catch {
+      toast.error('Gagal keluar.');
+    }
   }, [navigate]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
-        if (user) {
-            await user.reload();
-            const userDocRef = doc(db, 'users', user.uid);
-            let userDoc;
-
-            try {
-                userDoc = await getDoc(userDocRef);
-            } catch (error) {
-                console.error("Gagal mengambil dokumen pengguna:", error);
-                setLoading(false);
-                return;
-            }
-
-            if (user.emailVerified) {
-                setIsEmailVerified(true);
-                let userData;
-                if (userDoc.exists()) {
-                    userData = userDoc.data();
-                } else {
-                    await handleUserDocument(user);
-                    const newUserDoc = await getDoc(userDocRef);
-                    userData = newUserDoc.data();
-                }
-
-                const syncedUserData = await syncUserLevel(user, userData);
-                setCurrentUser({ ...user, ...syncedUserData });
-
-            } else {
-                setIsEmailVerified(false);
-                setCurrentUser(user);
-            }
-        } else {
-            setCurrentUser(null);
-            setIsEmailVerified(false);
+      if (user) {
+        try {
+          await user.reload();
+        } catch (reloadErr) {
+          console.warn('Gagal reload status auth:', reloadErr?.code || reloadErr?.message);
         }
-        setLoading(false);
+
+        const userDocRef = doc(db, 'users', user.uid);
+        let userDoc;
+        try {
+          userDoc = await getDoc(userDocRef);
+        } catch (error) {
+          console.error('Gagal mengambil dokumen pengguna:', error);
+          setLoading(false);
+          return;
+        }
+
+        if (isUserAccountVerified(user)) {
+          setIsEmailVerified(true);
+          let userData;
+          if (userDoc.exists()) {
+            userData = userDoc.data();
+            if (!userData.emailVerified) {
+              updateDoc(userDocRef, { emailVerified: true, isOnline: true }).catch(() => {});
+              userData = { ...userData, emailVerified: true, isOnline: true };
+            }
+          } else {
+            const savedData = await handleUserDocument(user, null, {
+              forceVerified: isGoogleAccount(user),
+            });
+            userData = savedData || (await getDoc(userDocRef)).data() || {};
+          }
+
+          const syncedUserData = await syncUserLevel(user, userData);
+          setCurrentUser({
+            ...user,
+            ...syncedUserData,
+            emailVerified: true,
+            name:
+              syncedUserData.name ||
+              syncedUserData.displayName ||
+              (isGoogleAccount(user) ? getNameFromEmail(user.email) : user.displayName || ''),
+          });
+        } else {
+          setIsEmailVerified(false);
+          setCurrentUser(user);
+        }
+      } else {
+        setCurrentUser(null);
+        setIsEmailVerified(false);
+      }
+      setLoading(false);
     });
     return () => unsubscribe();
   }, [handleUserDocument, syncUserLevel]);
 
-    const updateUserProfile = useCallback(async ({ displayName, username }) => {
-        if (!currentUser) throw new Error("Tidak ada pengguna yang login.");
+  // Cek ulang apakah email sudah diverifikasi saat pengguna menekan tombol "Lanjut"
+  const checkEmailVerification = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return false;
+    try {
+      await user.reload();
+      if (!auth.currentUser?.emailVerified) {
+        return false;
+      }
 
-        if (username !== currentUser.username) {
-            const usersRef = collection(db, 'users');
-            const q = query(usersRef, where("username", "==", username));
-            const querySnapshot = await getDocs(q);
-            if (!querySnapshot.empty) {
-                const error = new Error("Username sudah digunakan.");
-                toast.error(error.message);
-                throw error;
-            }
-        }
+      const verifiedUser = auth.currentUser;
+      const userData = await handleUserDocument(verifiedUser);
+      const finalData = userData || {};
+      setIsEmailVerified(true);
+      setCurrentUser({
+        ...verifiedUser,
+        ...finalData,
+        name: finalData.name || finalData.displayName || verifiedUser.displayName || '',
+      });
+      navigate('/dashboard');
+      return true;
+    } catch (error) {
+      console.error('Gagal memeriksa status verifikasi email:', error);
+      toast.error('Gagal memeriksa status verifikasi. Coba lagi.');
+      return false;
+    }
+  }, [handleUserDocument, navigate]);
 
-        const userDocRef = doc(db, 'users', currentUser.uid);
-        await updateDoc(userDocRef, { displayName, username });
-        await updateProfile(auth.currentUser, { displayName });
-        await refreshUserData();
-    }, [currentUser, refreshUserData]);
+  const updateUserProfile = useCallback(
+    async ({ name, username }) => {
+      if (!currentUser) throw new Error('Tidak ada pengguna yang login.');
+      const trimmedName = (name ?? currentUser.name ?? '').trim();
+      const trimmedUsername = (username ?? currentUser.username ?? '').trim().toLowerCase();
 
-    const updateProfilePicture = useCallback(async (file, onProgress) => {
-        if (!currentUser) throw new Error("Tidak ada pengguna yang login.");
-        const fileRef = ref(storage, `avatars/${currentUser.uid}/${file.name}`);
-        const uploadTask = uploadBytesResumable(fileRef, file);
-
-        return new Promise((resolve, reject) => {
-            uploadTask.on('state_changed',
-                (snapshot) => {
-                    const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                    if (onProgress) onProgress(progress);
-                },
-                (error) => {
-                    console.error("Upload gagal:", error);
-                    reject(error);
-                },
-                async () => {
-                    const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-                    await updateProfile(auth.currentUser, { photoURL: downloadURL });
-                    const userDocRef = doc(db, 'users', currentUser.uid);
-                    await updateDoc(userDocRef, { photoURL: downloadURL });
-                    await refreshUserData();
-                    resolve();
-                }
-            );
-        });
-    }, [currentUser, refreshUserData]);
-
-    const getLeaderboardData = useCallback(async () => {
+      if (trimmedUsername && trimmedUsername !== (currentUser.username || '').toLowerCase()) {
         const usersRef = collection(db, 'users');
-        const q = query(usersRef, orderBy('score', 'desc'), limit(100));
-        try {
-            const querySnapshot = await getDocs(q);
-            const leaderboard = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-            return leaderboard;
-        } catch (error) {
-            console.error("Error getting leaderboard data: ", error);
-            toast.error('Gagal mengambil data papan peringkat.');
-            return [];
+        const q = query(usersRef, where('username', '==', trimmedUsername));
+        const querySnapshot = await getDocs(q);
+        const takenByOther = querySnapshot.docs.some((docSnap) => docSnap.id !== currentUser.uid);
+        if (takenByOther) {
+          const error = new Error('Username sudah digunakan.');
+          toast.error(error.message);
+          throw error;
         }
-    }, []);
+      }
 
-  const value = useMemo(() => ({
-    currentUser,
-    loading,
-    isEmailVerified,
-    refreshUserData,
-    signOut,
-    updateUserProfile,
-    updateProfilePicture,
-    getLeaderboardData,
-    updateUserData: async (uid, data) => {
+      const userDocRef = doc(db, 'users', currentUser.uid);
+      await updateDoc(userDocRef, { name: trimmedName, username: trimmedUsername });
+      if (auth.currentUser) {
+        await updateProfile(auth.currentUser, { displayName: trimmedName });
+      }
+      await refreshUserData();
+    },
+    [currentUser, refreshUserData]
+  );
+
+  const updateProfilePicture = useCallback(
+    async (file, onProgress) => {
+      if (!currentUser) throw new Error('Tidak ada pengguna yang login.');
+      const fileRef = ref(storage, `avatars/${currentUser.uid}/${file.name}`);
+      const uploadTask = uploadBytesResumable(fileRef, file);
+
+      return new Promise((resolve, reject) => {
+        uploadTask.on(
+          'state_changed',
+          (snapshot) => {
+            const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
+            if (onProgress) onProgress(progress);
+          },
+          (error) => {
+            console.error('Upload gagal:', error);
+            reject(error);
+          },
+          async () => {
+            const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
+            await updateProfile(auth.currentUser, { photoURL: downloadURL });
+            const userDocRef = doc(db, 'users', currentUser.uid);
+            await updateDoc(userDocRef, { photoURL: downloadURL });
+            await refreshUserData();
+            resolve();
+          }
+        );
+      });
+    },
+    [currentUser, refreshUserData]
+  );
+
+  const getLeaderboardData = useCallback(async () => {
+    const usersRef = collection(db, 'users');
+    const q = query(usersRef, orderBy('score', 'desc'), limit(100));
+    try {
+      const querySnapshot = await getDocs(q);
+      return querySnapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }));
+    } catch (error) {
+      console.error('Error getting leaderboard data: ', error);
+      toast.error('Gagal mengambil data papan peringkat.');
+      return [];
+    }
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      currentUser,
+      authProviders: (auth.currentUser?.providerData || []).map((p) => p.providerId),
+      loading,
+      isEmailVerified,
+      refreshUserData,
+      checkEmailVerification,
+      signOut,
+      updateUserProfile,
+      updateProfilePicture,
+      getLeaderboardData,
+      updateUserData: async (uid, data) => {
         const userDocRef = doc(db, 'users', uid);
         try {
           await updateDoc(userDocRef, data);
           await refreshUserData();
         } catch (error) {
-          console.error("Gagal memperbarui data pengguna:", error);
+          console.error('Gagal memperbarui data pengguna:', error);
           toast.error('Gagal memperbarui data pengguna.');
         }
-    },
-    resendVerificationEmail: async () => {
+      },
+      resendVerificationEmail: async () => {
         if (auth.currentUser) {
           try {
             await sendEmailVerification(auth.currentUser);
             toast.success('Email verifikasi baru telah dikirim!');
-          } catch (error) {
-            toast.error('Gagal mengirim ulang email verifikasi.');
+          } catch {
+            toast.error('Gagal mengirim ulang email verifikasi. Tunggu sebentar lalu coba lagi.');
           }
         }
-    },
-    signUpWithEmail: async (email, password, displayName) => {
+      },
+      signUpWithEmail: async (email, password, fullName) => {
         try {
+          const cleanName = fullName.trim();
           const userCredential = await createUserWithEmailAndPassword(auth, email, password);
           const user = userCredential.user;
-          await handleUserDocument(user, displayName);
+          await updateProfile(user, { displayName: cleanName });
+          await handleUserDocument(user, cleanName);
           await sendEmailVerification(user);
-          toast.success('Akun berhasil dibuat! Silakan cek email untuk verifikasi.');
-          navigate('/verify-email');
+          setIsEmailVerified(false);
+          setCurrentUser(user);
+          toast.success('Email verifikasi telah dikirim! Cek kotak masuk kamu.');
+          return { status: 'verify_sent', email: user.email };
         } catch (error) {
-          toast.error(error.message);
+          if (error.code === 'auth/email-already-in-use') {
+            toast.error('Email ini sudah terdaftar. Silakan login.');
+          } else {
+            toast.error(error.message || 'Gagal mendaftar.');
+          }
+          return { status: 'error', error };
         }
-    },
-    signInWithEmail: async (email, password) => {
+      },
+      signInWithEmail: async (email, password) => {
         try {
           const userCredential = await signInWithEmailAndPassword(auth, email, password);
-          if (!userCredential.user.emailVerified) {
-            toast.error('Email Anda belum diverifikasi.');
-            navigate('/verify-email');
-            return;
+          const user = userCredential.user;
+          await user.reload();
+
+          if (!auth.currentUser?.emailVerified) {
+            setIsEmailVerified(false);
+            setCurrentUser(auth.currentUser || user);
+            return { status: 'unverified', email: user.email };
           }
-        } catch (error) {
+
+          await handleUserDocument(auth.currentUser);
+          await refreshUserData();
+          setIsEmailVerified(true);
+          navigate('/dashboard');
+          return { status: 'verified' };
+        } catch {
           toast.error('Email atau password salah.');
+          return { status: 'error' };
         }
-    },
-    // --- FUNGSI signInWithGoogle DIKEMBALIKAN KE VERSI POP-UP ---
-    signInWithGoogle: async () => {
+      },
+      signInWithGoogle: async () => {
         try {
           const googleProvider = new GoogleAuthProvider();
+          googleProvider.setCustomParameters({ prompt: 'select_account' });
           const result = await signInWithPopup(auth, googleProvider);
           const user = result.user;
-    
-          const userDoc = await getDoc(doc(db, 'users', user.uid));
-          if (!userDoc.exists()) {
-              await handleUserDocument(user);
-              toast.success(`Selamat datang, ${user.displayName}!`);
+
+          const emailDerivedName = getNameFromEmail(user.email);
+          const savedData = await handleUserDocument(user, emailDerivedName, {
+            forceVerified: true,
+          });
+          const isNewUser = Boolean(savedData?._isNewUser);
+          const cleanSavedData = savedData ? { ...savedData } : {};
+          delete cleanSavedData._isNewUser;
+
+          setIsEmailVerified(true);
+          setCurrentUser({
+            ...user,
+            ...cleanSavedData,
+            emailVerified: true,
+            isOnline: true,
+            name: cleanSavedData.name || emailDerivedName,
+          });
+
+          const greetLabel = cleanSavedData.username || cleanSavedData.name || emailDerivedName;
+          if (isNewUser) {
+            toast.success(`Selamat datang, ${greetLabel}!`);
           } else {
-              toast.success(`Selamat datang kembali, ${user.displayName}!`);
+            toast.success(`Selamat datang kembali, ${greetLabel}!`);
           }
           navigate('/dashboard');
-    
         } catch (error) {
-            if (error.code === 'auth/account-exists-with-different-credential') {
-                const email = error.customData.email;
-                const credential = GoogleAuthProvider.credentialFromError(error);
-                const methods = await fetchSignInMethodsForEmail(auth, email);
-                
-                if (methods[0] === 'password') {
-                    const password = prompt('Akun dengan email ini sudah ada. Masukkan password Anda untuk menautkan akun Google.');
-                    if (password) {
-                        try {
-                            const userCredential = await signInWithEmailAndPassword(auth, email, password);
-                            await linkWithCredential(userCredential.user, credential);
-                            toast.success('Akun Google berhasil ditautkan!');
-                            navigate('/dashboard');
-                        } catch (linkError) {
-                            toast.error('Gagal menautkan akun. Password salah?');
-                        }
-                    }
-                }
-            } else if (error.code !== 'auth/popup-closed-by-user') {
-                toast.error('Gagal masuk dengan Google.');
+          if (error.code === 'auth/account-exists-with-different-credential') {
+            const email = error.customData?.email;
+            const credential = GoogleAuthProvider.credentialFromError(error);
+            if (email && credential) {
+              const methods = await fetchSignInMethodsForEmail(auth, email);
+              if (methods[0] === 'password') {
+                toast.error('Email ini sudah terdaftar dengan password. Silakan login dengan email & password.');
+                return;
+              }
             }
+            toast.error('Email ini sudah terdaftar dengan metode login lain.');
+          } else if (error.code === 'auth/popup-blocked') {
+            toast.error('Popup Google diblokir browser. Izinkan popup untuk melanjutkan.');
+          } else if (error.code === 'auth/unauthorized-domain') {
+            toast.error('Domain ini belum diizinkan di Firebase Console (Authorized Domains).');
+          } else if (error.code === 'auth/operation-not-allowed') {
+            toast.error('Login Google belum diaktifkan di Firebase Console.');
+          } else if (
+            error.code !== 'auth/popup-closed-by-user' &&
+            error.code !== 'auth/cancelled-popup-request'
+          ) {
+            console.error('Google Sign-In error:', error);
+            toast.error('Gagal masuk dengan Google.');
+          }
         }
-    },
-    sendPasswordReset: async (email) => {
+      },
+      sendPasswordReset: async (email) => {
         try {
           await sendPasswordResetEmail(auth, email);
           toast.success('Link reset password telah dikirim ke email Anda.');
-        } catch (error) {
+        } catch {
           toast.error('Gagal mengirim email reset.');
         }
-    },
-    deleteAccount: async () => {
+      },
+      deleteAccount: async ({ password = '' } = {}) => {
         const user = auth.currentUser;
-        if (!user) throw new Error("Pengguna tidak ditemukan.");
+        if (!user) throw new Error('Pengguna tidak ditemukan.');
+        const providers = (user.providerData || []).map((p) => p.providerId);
+        const hasPassword = providers.includes('password');
+        const hasGoogle = providers.includes('google.com');
+
         try {
+          // 1. Verifikasi ulang identitas terlebih dahulu agar tidak menghapus dokumen Firestore bila sesi kedaluwarsa
+          if (password && hasPassword) {
+            const credential = EmailAuthProvider.credential(user.email, password);
+            await reauthenticateWithCredential(user, credential);
+          } else if (hasGoogle) {
+            await reauthenticateWithPopup(user, new GoogleAuthProvider());
+          } else if (hasPassword) {
+            const missingPasswordErr = new Error('Masukkan kata sandi Anda untuk konfirmasi.');
+            missingPasswordErr.code = 'custom/missing-password';
+            throw missingPasswordErr;
+          }
+
+          // 2. Bersihkan foto profil di Storage (best-effort agar tidak memblokir penghapusan akun)
+          try {
             const userStorageRef = ref(storage, `avatars/${user.uid}`);
             const listResult = await listAll(userStorageRef);
-            const deletePromises = listResult.items.map(itemRef => deleteObject(itemRef));
+            const deletePromises = listResult.items.map((itemRef) => deleteObject(itemRef));
             await Promise.all(deletePromises);
-            await deleteDoc(doc(db, 'users', user.uid));
-            await deleteUser(user);
-            navigate('/');
-            toast.success('Akun Anda telah dihapus.');
+          } catch (storageErr) {
+            console.warn('Gagal membersihkan foto profil saat hapus akun:', storageErr?.code || storageErr?.message);
+          }
+
+          // 3. Hapus dokumen Firestore lalu hapus akun Auth
+          await deleteDoc(doc(db, 'users', user.uid));
+          await deleteUser(user);
+          navigate('/');
+          toast.success('Akun Anda telah dihapus.');
         } catch (error) {
-            console.error("Gagal menghapus akun:", error);
-            if (error.code === 'auth/requires-recent-login') {
-                toast.error('Perlu login ulang untuk keamanan.');
-            } else {
-                toast.error('Gagal menghapus akun.');
-            }
-            throw error;
+          console.error('Gagal menghapus akun:', error);
+          if (error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+            toast.error('Kata sandi salah. Akun tidak dihapus.');
+          } else if (error.code === 'custom/missing-password') {
+            toast.error(error.message);
+          } else if (error.code === 'auth/popup-closed-by-user' || error.code === 'auth/cancelled-popup-request') {
+            toast.error('Verifikasi ulang dibatalkan. Akun tidak dihapus.');
+          } else if (error.code === 'auth/requires-recent-login') {
+            toast.error('Sesi terlalu lama. Silakan keluar, login ulang, lalu coba hapus akun lagi.');
+          } else if (error.code === 'permission-denied') {
+            toast.error('Izin Firestore ditolak. Pastikan aturan Firestore terbaru sudah di-deploy.');
+          } else {
+            toast.error('Gagal menghapus akun.');
+          }
+          throw error;
         }
       },
-
-  }), [currentUser, loading, isEmailVerified, refreshUserData, signOut, handleUserDocument, navigate, updateUserProfile, updateProfilePicture, getLeaderboardData]);
-
-  return (
-    <AuthContext.Provider value={value}>
-      {!loading && children}
-    </AuthContext.Provider>
+    }),
+    [
+      currentUser,
+      loading,
+      isEmailVerified,
+      refreshUserData,
+      checkEmailVerification,
+      signOut,
+      handleUserDocument,
+      navigate,
+      updateUserProfile,
+      updateProfilePicture,
+      getLeaderboardData,
+    ]
   );
+
+  return <AuthContext.Provider value={value}>{!loading && children}</AuthContext.Provider>;
 }

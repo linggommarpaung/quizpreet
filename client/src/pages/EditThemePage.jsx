@@ -1,8 +1,7 @@
 // client/src/pages/EditThemePage.jsx
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
-import { db } from '../config/firebaseConfig';
+import { getDummyDailyPathById, updateDummyDailyPath } from '../data/dummyData';
 import toast from 'react-hot-toast';
 import styles from './EditThemePage.module.css';
 import { FaArrowLeft, FaPlus, FaEdit, FaTrash, FaSpinner, FaChevronDown, FaChevronUp, FaSave, FaTimes } from 'react-icons/fa';
@@ -145,12 +144,11 @@ const EditThemePage = () => {
     const fetchTheme = useCallback(async () => {
         setLoading(true);
         try {
-            const docRef = doc(db, 'dailyPaths', themeId);
-            const docSnap = await getDoc(docRef);
-            if (docSnap.exists()) {
-                const data = docSnap.data();
+            // [DUMMY SEMENTARA] Collection `dailyPaths` sedang nonaktif di Firestore
+            const data = getDummyDailyPathById(themeId);
+            if (data) {
                 const units = (data.units || []).map(u => ({ ...u, unitId: u.unitId || Date.now() + Math.random(), questions: (u.questions || []).map(q => ({...q, id: q.id || Date.now() + Math.random()})) }));
-                setTheme({ id: docSnap.id, ...data, units });
+                setTheme({ ...data, units });
                 setThemeName(data.theme);
                 setShowOn(data.showOn || ''); // Jika null atau undefined, set jadi string kosong
             } else {
@@ -168,12 +166,12 @@ const EditThemePage = () => {
     }, [fetchTheme]);
 
     const updateFirestore = async (updatedData) => {
-        const docRef = doc(db, 'dailyPaths', themeId);
         try {
-            await updateDoc(docRef, updatedData);
+            // [DUMMY SEMENTARA] Simpan perubahan ke memori lokal
+            updateDummyDailyPath(themeId, updatedData);
             return true;
         } catch (err) {
-            toast.error("Gagal menyimpan perubahan ke database."); console.error(err);
+            toast.error("Gagal menyimpan perubahan."); console.error(err);
             return false;
         }
     };

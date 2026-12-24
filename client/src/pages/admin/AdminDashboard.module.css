@@ -1,96 +1,486 @@
-.dashboardContainer {
-  /* Remove top padding, but keep padding on other sides */
-  padding: 0 2rem 2rem 2rem;
+/* client/src/pages/admin/AdminDashboard.module.css */
+/* Styling bersih, flat single-elevation, tabular numerals, dan dukungan penuh light/dark mode */
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
-.dashboardTitle {
-  font-size: 2.5rem;
-  font-weight: 700;
+.headerBlock {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.heading {
+  margin: 0 0 4px;
+  font-size: clamp(1.35rem, 2.6vw, 1.75rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
   color: var(--text-color);
-  /* Add some top padding to the title itself for a little breathing room */
-  padding-top: 1rem;
-  margin-bottom: 2rem;
-  text-align: center;
 }
 
-.widgetsGrid {
+.subheading {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-color-muted);
+}
+
+/* ==================== GRID STATISTIK KPI ==================== */
+.kpiGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 1.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.widgetCard {
+.kpiCard {
   background-color: var(--card-bg);
-  border-radius: 12px;
-  padding: 1.5rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kpiTop {
   display: flex;
   align-items: center;
-  text-decoration: none;
-  color: inherit;
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
-  box-shadow: 0 4px 12px var(--shadow-color);
-  min-height: 120px; /* Added to increase card height */
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.widgetCard:hover {
-  transform: translateY(-5px);
-  box-shadow: 0 8px 24px var(--shadow-color);
+.kpiLabel {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-color-muted);
 }
 
-.widgetIcon {
-  font-size: 2.5rem;
-  margin-right: 1.5rem;
+.kpiIcon {
+  font-size: 0.92rem;
   color: var(--primary-color);
   flex-shrink: 0;
 }
 
-.widgetInfo {
-  flex-grow: 1;
+.kpiValue {
+  font-size: clamp(1.45rem, 3vw, 1.9rem);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--text-color);
+  font-variant-numeric: tabular-nums;
 }
 
-.widgetTitle {
-  font-size: 1.25rem;
+.kpiDelta {
+  font-size: 0.78rem;
+  color: var(--text-color-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.deltaPositive {
+  color: var(--success-color);
   font-weight: 600;
-  margin: 0 0 0.5rem 0;
-  color: var(--text-color);
 }
 
-.widgetText {
-  font-size: 0.9rem;
+/* ==================== PANEL UMUM ==================== */
+.panel {
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.panelHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panelTitle {
+  margin: 0 0 2px;
+  font-size: 1.05rem;
+  font-weight: 700;
   color: var(--text-color);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panelTitleIcon {
+  font-size: 0.95rem;
+  color: var(--primary-color);
+  flex-shrink: 0;
+}
+
+.panelSub {
   margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-color-muted);
 }
 
-.logoutWidget {
-  background-color: #ff6b6b;
-  color: #fff;
+/* Segmented Tabs */
+.segmentedTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background-color: var(--background-color-light);
 }
 
-.logoutWidget .widgetIcon {
-  color: #fff;
+.tabBtn {
+  border: none;
+  background-color: transparent;
+  color: var(--text-color-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.logoutWidget .widgetTitle {
-  color: #fff;
+.tabBtn:hover {
+  color: var(--text-color);
 }
 
-.logoutWidget .widgetText {
-  color: #fce4e4;
+.tabBtnActive {
+  background-color: var(--card-bg);
+  color: var(--primary-color);
+  font-weight: 700;
 }
 
-.profileWidget {
-  background-color: #5C6BC0; /* Indigo */
-  color: #fff;
+/* ==================== GRAFIK SVG ==================== */
+.chartWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.profileWidget .widgetIcon {
-  color: #fff;
+.chartSummaryRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.8rem;
 }
 
-.profileWidget .widgetTitle {
-  color: #fff;
+.legendGroup {
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
 
-.profileWidget .widgetText {
-  color: #E8EAF6; /* Lighter Indigo */
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-color-muted);
+  font-weight: 600;
+}
+
+.legendSwatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.swatchQuiz {
+  background-color: var(--primary-color);
+}
+
+.swatchUsers {
+  background-color: var(--success-color);
+}
+
+.chartReadout {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chartReadout strong {
+  color: var(--text-color);
+}
+
+.lineChartSvg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.gridLine {
+  stroke: var(--border-color);
+  stroke-width: 1;
+}
+
+.hoverGuide {
+  stroke: var(--text-color-subtle);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.quizLine {
+  stroke: var(--primary-color);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.usersLine {
+  stroke: var(--success-color);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.quizDot {
+  fill: var(--primary-color);
+  stroke: var(--card-bg);
+  stroke-width: 2;
+  transition: r 0.14s ease;
+}
+
+.usersDot {
+  fill: var(--success-color);
+  stroke: var(--card-bg);
+  stroke-width: 2;
+  transition: r 0.14s ease;
+}
+
+.axisLabel {
+  fill: var(--text-color-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.axisLabelActive {
+  fill: var(--text-color);
+  font-weight: 700;
+}
+
+/* Grafik Batang Horizontal */
+.barList {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0;
+}
+
+.barRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.barMeta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.barLabel {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-color);
+}
+
+.barStats {
+  font-size: 0.78rem;
+  color: var(--text-color-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.barTrack {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background-color: var(--background-color-light);
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary-color), var(--primary-deep));
+  transition: width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ==================== GRID BAWAH ==================== */
+.lowerGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+/* Kontrol Cepat */
+.controlList {
+  display: flex;
+  flex-direction: column;
+}
+
+.controlRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.controlRow:first-child {
+  padding-top: 0;
+}
+
+.controlRow:last-child {
+  border-bottom: none;
+  padding-bottom: 4px;
+}
+
+.controlCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.controlTitle {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-color);
+}
+
+.controlDesc {
+  font-size: 0.78rem;
+  color: var(--text-color-muted);
+}
+
+.switchBtn {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--border-color);
+  flex-shrink: 0;
+  padding: 3px;
+  transition: background-color 0.18s ease;
+}
+
+.switchOn {
+  background-color: var(--primary-color);
+}
+
+.switchThumb {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.switchOn .switchThumb {
+  transform: translateX(18px);
+}
+
+.quickLinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.quickLinkBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.quickLinkBtn:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  background-color: var(--primary-soft-bg);
+}
+
+/* Aktivitas Terbaru */
+.activityList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.activityItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.activityItem:first-child {
+  padding-top: 0;
+}
+
+.activityItem:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.activityTitle {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.activityMeta {
+  font-size: 0.78rem;
+  color: var(--text-color-subtle);
+}
+
+@media (min-width: 768px) {
+  .kpiGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .kpiCard {
+    padding: 20px;
+  }
+
+  .panel {
+    padding: 22px;
+  }
+}
+
+@media (min-width: 960px) {
+  .lowerGrid {
+    grid-template-columns: 1.25fr 1fr;
+    align-items: stretch;
+  }
 }

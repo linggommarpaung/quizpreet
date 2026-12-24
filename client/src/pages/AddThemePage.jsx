@@ -1,8 +1,7 @@
 // client/src/pages/AddThemePage.jsx
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { db } from '../config/firebaseConfig';
+import { saveDummyDailyPath } from '../data/dummyData';
 import toast from 'react-hot-toast';
 import styles from './AddThemePage.module.css';
 import { FaArrowLeft, FaPlus, FaTrash, FaSave, FaSpinner, FaUpload } from 'react-icons/fa';
@@ -192,7 +191,6 @@ const AddThemePage = () => {
 
         setLoading(true);
         const themeId = themeName.trim().replace(/\s+/g, '-').toLowerCase();
-        const docRef = doc(db, 'dailyPaths', themeId);
 
         // Stuktur data final sesuai permintaan
         const themeData = {
@@ -210,13 +208,14 @@ const AddThemePage = () => {
                     explanation: q.explanation || ''
                 }))
             })),
-            createdAt: serverTimestamp()
+            createdAt: Date.now()
         };
 
         try {
-            await setDoc(docRef, themeData);
+            // [DUMMY SEMENTARA] Simpan tema baru ke memori lokal (collection `dailyPaths` nonaktif)
+            saveDummyDailyPath(themeData);
             setIsDirty(false); // Perubahan sudah disimpan
-            toast.success('Tema baru berhasil disimpan!');
+            toast.success('Tema baru berhasil disimpan (data dummy sementara)!');
             navigate('/admin/quiz');
         } catch (err) {
             console.error("Error saving theme:", err);

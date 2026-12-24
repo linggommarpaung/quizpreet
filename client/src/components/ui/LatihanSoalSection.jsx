@@ -1,6 +1,7 @@
 // client/src/components/ui/LatihanSoalSection.jsx
 import React from 'react';
 import { FaCircleCheck, FaLightbulb, FaGraduationCap } from 'react-icons/fa6';
+import RichMathContent from './RichMathContent';
 import styles from '../../pages/ForumPage.module.css';
 
 const LatihanSoalSection = ({
@@ -43,7 +44,7 @@ const LatihanSoalSection = ({
         </div>
 
         <div className={styles.latihanQuestionCardAnim} key={currentLatihanIdx}>
-          <h4>{currentLatihanIdx + 1}. {currentLat.question}</h4>
+          <h4>{currentLatihanIdx + 1}. <RichMathContent content={currentLat.question} inline /></h4>
           
           <div className={styles.latihanOptionsVerticalStack}>
             {currentLat.options?.map(opt => {
@@ -65,7 +66,7 @@ const LatihanSoalSection = ({
                   onClick={() => handleLatihanAnswer(qId, opt, currentLat.answer)} 
                   className={optionClass}
                 >
-                  {opt}
+                  <RichMathContent content={opt} inline />
                 </button>
               );
             })}
@@ -74,7 +75,7 @@ const LatihanSoalSection = ({
           {showPembahasan[qId] && (
             <div className={styles.latihanExplanationBox}>
               <h5><FaLightbulb /> Kunci Pembahasan:</h5>
-              <p>{currentLat.explanation}</p>
+              <p><RichMathContent content={currentLat.explanation} inline /></p>
             </div>
           )}
         </div>

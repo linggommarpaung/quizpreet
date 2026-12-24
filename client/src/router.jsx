@@ -1,26 +1,27 @@
-import React, { Suspense, lazy } from 'react';
-import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
+import React, { lazy } from 'react';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
 import { GDPRProvider } from './contexts/GDPRContext.jsx';
 import { SocketProvider } from './contexts/SocketContext';
 import App from './App.jsx';
 import Spinner from './components/ui/Spinner';
 import MainLayout from './components/ui/MainLayout';
-import SubNavForum from './components/SubNavForum';
 import AdminLayout from './components/AdminLayout';
 
-// Lazy load page components
+// Eagerly import primary bottom-navigation tabs so switching is instant with no loading flash
+import DailyPathDashboard from './pages/DailyPathDashboard';
+import ForumPage from './pages/ForumPage';
+import LeaderboardPage from './pages/LeaderboardPage';
+import QuizPage from './pages/QuizPage';
+import ProfilePage from './pages/ProfilePage';
+import LobbyGroupPage from './pages/LobbyGroupPage';
+
+// Lazy load secondary & admin page components
 const IndexPage = lazy(() => import('./pages/IndexPage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
-const DailyPathDashboard = lazy(() => import('./pages/DailyPathDashboard'));
 const QuizLobby = lazy(() => import('./pages/QuizLobby'));
-import LobbyGroupPage from './pages/LobbyGroupPage';
-const QuizPage = lazy(() => import('./pages/QuizPage'));
-const ProfilePage = lazy(() => import('./pages/ProfilePage'));
-const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage'));
 const VerificationPage = lazy(() => import('./pages/VerificationPage'));
 const AIChatPage = lazy(() => import('./pages/AIChatPage'));
-const ForumPage = lazy(() => import('./pages/ForumPage'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const AdministratorPage = lazy(() => import('./pages/admin/AdministratorPage'));
 const QuizListPage = lazy(() => import('./pages/admin/QuizListPage'));
@@ -31,13 +32,15 @@ const SettingsPage = lazy(() => import('./pages/admin/SettingsPage'));
 const MaterialPage = lazy(() => import('./pages/MaterialPage'));
 const MateriListPage = lazy(() => import('./pages/admin/MateriListPage'));
 const MateriSubjectPage = lazy(() => import('./pages/admin/MateriSubjectPage'));
+const MateriEditorPage = lazy(() => import('./pages/admin/MateriEditorPage'));
+const MateriMediaPage = lazy(() => import('./pages/admin/MateriMediaPage'));
 
 // A wrapper component to provide auth and GDPR context to the app
 const Root = () => (
   <AuthProvider>
     <GDPRProvider>
       <SocketProvider>
-      <App />
+        <App />
       </SocketProvider>
     </GDPRProvider>
   </AuthProvider>
@@ -58,13 +61,13 @@ const RequireAuth = ({ children }) => {
   return children;
 };
 
-// Wrapper to redirect authenticated users from public pages
+// Wrapper to redirect authenticated & verified users from public pages
 const RedirectIfAuth = ({ children }) => {
-  const { currentUser, loading } = useAuth();
+  const { currentUser, isEmailVerified, loading } = useAuth();
   if (loading) {
     return <Spinner />;
   }
-  if (currentUser) {
+  if (currentUser && isEmailVerified) {
     return <Navigate to="/dashboard" />;
   }
   return children;
@@ -95,115 +98,26 @@ export const router = createBrowserRouter([
         path: 'verify-email',
         element: <VerificationPage />,
       },
+      // Persistent MainLayout route so the glass bottom nav never unmounts & pill glides smoothly
       {
-        path: 'dashboard',
         element: (
           <RequireAuth>
-            <MainLayout>
-              <DailyPathDashboard />
-            </MainLayout>
+            <MainLayout />
           </RequireAuth>
         ),
-      },
-      {
-  path: 'contest/1v1',
-  element: (
-    <RequireAuth>
-      <MainLayout>
-        <QuizLobby />
-      </MainLayout>
-    </RequireAuth>
-  ),
-},
-      {
-  path: 'contest/group',
-  element: (
-    <RequireAuth>
-      <MainLayout>
-        <LobbyGroupPage />
-      </MainLayout>
-    </RequireAuth>
-  ),
-},
-{
-  path: 'contest/1v1/lobby/:lobbyId',
-  element: (
-    <RequireAuth>
-      <MainLayout>
-        <QuizLobby />
-      </MainLayout>
-    </RequireAuth>
-  ),
-},
-{
-  path: 'contest/group/lobby/:roomId',
-  element: (
-    <RequireAuth>
-      <MainLayout>
-        <LobbyGroupPage />
-      </MainLayout>
-    </RequireAuth>
-  ),
-},
-      {
-        path: 'quiz',
-        element: (
-          <RequireAuth>
-            <MainLayout>
-                <QuizPage />
-            </MainLayout>
-          </RequireAuth>
-        ),
-      },
-      {
-        path: 'profile',
-        element: (
-          <RequireAuth>
-            <MainLayout>
-              <ProfilePage />
-            </MainLayout>
-          </RequireAuth>
-        ),
-      },
-      {
-        path: 'leaderboard',
-        element: (
-          <RequireAuth>
-            <MainLayout>
-              <LeaderboardPage />
-            </MainLayout>
-          </RequireAuth>
-        ),
-      },
-      {
-        path: 'ai-chat',
-        element: (
-          <RequireAuth>
-            <MainLayout>
-              <AIChatPage />
-            </MainLayout>
-          </RequireAuth>
-        ),
-      },
-      {
-        path: 'forum',
-        element: (
-          <RequireAuth>
-            <MainLayout>
-              <ForumPage />
-            </MainLayout>
-          </RequireAuth>
-        ),
-      },
-      {
-        path: 'materi/:topicId',
-        element: (
-          <RequireAuth>
-            <MainLayout>
-              <MaterialPage />
-            </MainLayout>
-          </RequireAuth>
-        ),
+        children: [
+          { path: 'dashboard', element: <DailyPathDashboard /> },
+          { path: 'forum', element: <ForumPage /> },
+          { path: 'leaderboard', element: <LeaderboardPage /> },
+          { path: 'quiz', element: <QuizPage /> },
+          { path: 'profile', element: <ProfilePage /> },
+          { path: 'contest/1v1', element: <QuizLobby /> },
+          { path: 'contest/1v1/lobby/:lobbyId', element: <QuizLobby /> },
+          { path: 'contest/group', element: <LobbyGroupPage /> },
+          { path: 'contest/group/lobby/:roomId', element: <LobbyGroupPage /> },
+          { path: 'ai-chat', element: <AIChatPage /> },
+          { path: 'materi/:topicId', element: <MaterialPage /> },
+        ],
       },
       {
         path: 'admin',
@@ -227,7 +141,11 @@ export const router = createBrowserRouter([
           },
           { path: 'setting', element: <SettingsPage /> },
           { path: 'materi', element: <MateriListPage /> },
-          { path: 'materi/:subjectId', element: <MateriSubjectPage /> },
+          { path: 'materi/:mapelId/:babId', element: <MateriSubjectPage /> },
+          { path: 'materi/:mapelId/:babId/baru', element: <MateriEditorPage /> },
+          { path: 'materi/:mapelId/:babId/media', element: <MateriMediaPage /> },
+          { path: 'materi/:mapelId/:babId/:materiId/edit', element: <MateriEditorPage /> },
+          { path: 'materi/:subjectId', element: <MateriListPage /> },
         ],
       },
       { path: '*', element: <Navigate to="/" /> },

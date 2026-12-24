@@ -3,32 +3,46 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
   
-  	// Fungsi bantuan untuk memeriksa apakah pengguna yang diautentikasi adalah admin.
-      function isAdmin() {
-        return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
-      }
+    // Fungsi bantuan untuk memeriksa apakah pengguna sudah terautentikasi.
+    function isSignedIn() {
+      return request.auth != null;
+    }
 
-      // Fungsi bantuan untuk memeriksa apakah pengguna yang diautentikasi adalah pemilik dokumen.
-      function isOwner(userId) {
-        return request.auth.uid == userId;
-      }
+    // Fungsi bantuan untuk memeriksa apakah pengguna yang diautentikasi adalah pemilik dokumen.
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Fungsi bantuan untuk memeriksa apakah pengguna yang diautentikasi adalah admin.
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
 
     // Aturan untuk koleksi pengguna
     match /users/{userId} {
       // Izinkan semua pengguna terautentikasi untuk melakukan query (list).
-      allow list: if request.auth != null;
+      allow list: if isSignedIn();
 
-      // Pengguna tetap hanya dapat MEMBACA (get) datanya SENDIRI.
-      allow get: if request.auth != null && isOwner(userId);
-      
-      // Pengguna baru dapat membuat profil mereka sendiri saat pendaftaran.
-      allow create: if request.auth != null;
-      
-      // Admin dapat membaca atau menghapus pengguna mana pun.
-      allow read, delete: if isAdmin();
+      // Pengguna hanya dapat MEMBACA (get) datanya SENDIRI (admin dapat membaca semua).
+      allow get: if isOwner(userId) || isAdmin();
 
-      // Admin dapat memperbarui pengguna mana pun. Pengguna hanya dapat memperbarui data mereka sendiri dan tidak dapat mengubah peran mereka.
-      allow update: if isAdmin() || (isOwner(userId) && request.resource.data.role == resource.data.role);
+      // Pengguna baru hanya dapat membuat dokumen profil miliknya sendiri tanpa menaikkan role ke admin.
+      allow create: if isOwner(userId)
+        && (!('role' in request.resource.data) || request.resource.data.role in ['regular', 'user']);
+
+      // Admin dapat menghapus pengguna mana pun, dan pengguna dapat menghapus akun miliknya sendiri.
+      allow delete: if isAdmin() || isOwner(userId);
+
+      // Admin dapat memperbarui pengguna mana pun. Pengguna hanya dapat memperbarui data mereka sendiri tanpa mengubah/menaikkan peran mereka.
+      allow update: if isAdmin() || (
+        isOwner(userId)
+        && (
+          ('role' in resource.data && request.resource.data.role == resource.data.role)
+          || (!('role' in resource.data) && (!('role' in request.resource.data) || request.resource.data.role in ['regular', 'user']))
+        )
+      );
     }
 
     // Aturan untuk koleksi kuis
@@ -85,17 +99,27 @@ service cloud.firestore {
     // Aturan khusus untuk collection group query 'messages'
     match /{path=**}/messages/{messageId} {
       allow read: if request.auth != null && (
-        path[1].matches('^' + request.auth.uid + '_.*') || path[1].matches('.*_' + request.auth.uid + '$')
+        resource.data.recipientUid == request.auth.uid ||
+        resource.data.uid == request.auth.uid
       );
-      allow write: if request.auth != null && (
-        path[1].matches('^' + request.auth.uid + '_.*') || path[1].matches('.*_' + request.auth.uid + '$')
-      );
+      allow write: if false;
     }
 
     // Aturan untuk materi belajar (chapters)
     match /chapters/{chapterId} {
       allow read: if request.auth != null;
       allow write: if isAdmin();
+    }
+
+    // Aturan untuk materi terbaru: materi/{mapelId}/{babId}/{materiId}
+    match /materi/{mapelId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+
+      match /{babId}/{materiId} {
+        allow read: if request.auth != null;
+        allow write: if isAdmin();
+      }
     }
 
     // Aturan untuk metadata forum/aplikasi (metadata)

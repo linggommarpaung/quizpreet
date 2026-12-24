@@ -1,0 +1,83 @@
+/* client/src/components/ui/RichMathContent.module.css */
+/* Memastikan rumus KaTeX (inline & display) rapi, adaptif mode gelap, dan bisa di-scroll di HP */
+
+.mathRoot,
+.inlineMath {
+  color: inherit;
+}
+
+.mathRoot :global(.katex),
+.inlineMath :global(.katex) {
+  color: inherit;
+  font-size: 1.06em;
+  line-height: 1.35;
+}
+
+.mathRoot :global(.katex-display) {
+  display: block;
+  margin: 1.1em 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--background-color);
+  border: 1px solid var(--border-color);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  text-align: center;
+}
+
+.mathRoot :global(.katex-display > .katex) {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 1.14em;
+}
+
+.inlineMath :global(.katex-display) {
+  display: inline-block;
+  margin: 0.35em 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow-x: auto;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.mathRoot :global(.katex *),
+.inlineMath :global(.katex *) {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+}
+
+/* ==================== MEDIA SISIPAN ({nama_medianya}) ==================== */
+.mediaFigure {
+  margin: 1.25em auto;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  text-align: center;
+}
+
+.mediaImage {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+}
+
+.mediaVideo {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: #000000;
+}

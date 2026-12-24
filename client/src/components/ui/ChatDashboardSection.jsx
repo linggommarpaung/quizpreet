@@ -3,14 +3,13 @@ import { db } from '../../config/firebaseConfig';
 import { 
   collection, 
   getDocs, 
-  query, 
-  addDoc, 
-  onSnapshot, 
-  orderBy, 
-  serverTimestamp, 
-  doc, 
-  writeBatch 
+  query
 } from 'firebase/firestore';
+import {
+  getDummyPersonalMessages,
+  addDummyPersonalMessage,
+  markDummyPersonalRead
+} from '../../data/dummyData';
 import { useSocket } from '../../contexts/SocketContext';
 import { toast } from 'react-hot-toast';
 import { 
@@ -81,7 +80,7 @@ const ChatDashboardSection = ({
     return [uid1, uid2].sort().join('_');
   };
 
-  // 2. Listen Data Pesan Personal Chat secara Real-time dari Firestore
+  // 2. [DUMMY SEMENTARA] Muat Data Pesan Personal Chat dari memori lokal
   useEffect(() => {
     if (!activePersonalRoom || !currentUser) {
       setPersonalMessages([]);
@@ -89,43 +88,15 @@ const ChatDashboardSection = ({
     }
 
     const roomId = generatePersonalRoomId(currentUser.uid, activePersonalRoom.id);
-    const messagesRef = collection(db, 'personal_chats', roomId, 'messages');
-    const q = query(messagesRef, orderBy('createdAt', 'asc'));
+    markDummyPersonalRead(roomId, currentUser.uid);
+    setPersonalMessages(getDummyPersonalMessages(roomId));
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const msgs = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      setPersonalMessages(msgs);
-      
-      // Auto-scroll ke bawah saat ada pesan baru masuk
-      setTimeout(() => {
-        personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }, 100);
-
-      // Logika Pembaruan Status Centang: Jika ada pesan dari lawan yang masuk dan statusnya belum 'read', tandai menjadi 'read'
-      const batch = writeBatch(db);
-      let hasUpdates = false;
-
-      snapshot.docs.forEach((docSnap) => {
-        const data = docSnap.data();
-        if (data.uid !== currentUser.uid && data.status !== 'read') {
-          const docRef = doc(db, 'personal_chats', roomId, 'messages', docSnap.id);
-          batch.update(docRef, { status: 'read' });
-          hasUpdates = true;
-        }
-      });
-
-      if (hasUpdates) {
-        batch.commit().catch(err => console.error("Gagal update status baca:", err));
-      }
-    });
-
-    return () => unsubscribe();
+    setTimeout(() => {
+      personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 100);
   }, [activePersonalRoom, currentUser]);
 
-  // 3. Fungsi Kirim Pesan Personal Chat
+  // 3. [DUMMY SEMENTARA] Fungsi Kirim Pesan Personal Chat ke memori lokal
   const handleSendPersonalChat = async (e) => {
     e.preventDefault();
     if (!inputPersonalChat.trim() || !activePersonalRoom || !currentUser) return;
@@ -134,24 +105,23 @@ const ChatDashboardSection = ({
     const messageText = inputPersonalChat.trim();
     setInputPersonalChat('');
 
-    try {
-      const messagesRef = collection(db, 'personal_chats', roomId, 'messages');
-      await addDoc(messagesRef, {
-        text: messageText,
-        uid: currentUser.uid,
-        displayName: currentUser.displayName || 'User',
-        createdAt: serverTimestamp(),
-        status: 'sent' // Default awal terkirim
-      });
-    } catch (err) {
-      console.error("Gagal mengirim pesan personal:", err);
-      toast.error("Gagal mengirim pesan");
-    }
+    addDummyPersonalMessage(roomId, {
+      text: messageText,
+      uid: currentUser.uid,
+      recipientUid: activePersonalRoom.id,
+      username: currentUser.username || currentUser.name || 'User',
+      status: 'sent'
+    });
+    setPersonalMessages(getDummyPersonalMessages(roomId));
+
+    setTimeout(() => {
+      personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 50);
   };
 
 // Filter daftar teman berdasarkan input kolom pencarian
   const filteredUsers = allUsers.filter(user => {
-    const name = (user.displayName || '').toLowerCase();
+    const name = (user.name || '').toLowerCase();
     const username = (user.username || '').toLowerCase();
     const search = searchQuery.toLowerCase();
     return name.includes(search) || username.includes(search);
@@ -190,7 +160,7 @@ const ChatDashboardSection = ({
         <div className={styles.photoOverlayContainer} onClick={() => setPreviewPhotoUser(null)}>
           <div className={styles.photoModalCard} onClick={(e) => e.stopPropagation()}>
             <header className={styles.photoModalHeader}>
-              <h4>{previewPhotoUser.displayName || 'Profil Pengguna'}</h4>
+              <h4>{previewPhotoUser.username || previewPhotoUser.name || 'Profil Pengguna'}</h4>
               <button className={styles.closePhotoBtn} onClick={() => setPreviewPhotoUser(null)}>
                 <FaXmark />
               </button>
@@ -218,7 +188,7 @@ const ChatDashboardSection = ({
         <div className={styles.chatHeaderTitleBlock}>
           {activePersonalRoom ? (
             <>
-              <h3>{activePersonalRoom.displayName || 'Siswa'}</h3>
+              <h3>{activePersonalRoom.username || activePersonalRoom.name || 'Siswa'}</h3>
               <p>{onlineUserIds.includes(activePersonalRoom.id) ? '🟢 Sedang Aktif' : '⚪ Sedang Offline'}</p>
             </>
           ) : (
@@ -267,7 +237,7 @@ const ChatDashboardSection = ({
                     >
                       {!isSelf && (
                         <span className={styles.msgSenderName}>
-                          {msg.displayName || msg.username || 'Siswa'}
+                          {msg.username || msg.name || 'Siswa'}
                         </span>
                       )}
                       <div className={styles.msgBubbleCore}>
@@ -352,7 +322,7 @@ const ChatDashboardSection = ({
                       </div>
 
                       <div className={styles.userMainMetaDetails}>
-                        <h4>{user.displayName || 'Siswa Quizpreet'}</h4>
+                        <h4>{user.username || user.name || 'Siswa QuizPride'}</h4>
                         <p>@{user.username || 'user_forum'}</p>
                       </div>
 
@@ -401,7 +371,7 @@ const ChatDashboardSection = ({
                     <div className={styles.emptyChatPlaceholder}>
                       <FaMessage className={styles.placeholderIcon} />
                       <h4>Mulai Obrolan</h4>
-                      <p>Kirim pesan pribadi pertama kamu ke {activePersonalRoom.displayName || 'User'}.</p>
+                      <p>Kirim pesan pribadi pertama kamu ke {activePersonalRoom.username || activePersonalRoom.name || 'User'}.</p>
                     </div>
                   )}
                   <div ref={personalChatEndRef} />

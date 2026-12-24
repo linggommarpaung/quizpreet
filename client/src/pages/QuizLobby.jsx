@@ -110,7 +110,7 @@ const QuizLobby = () => {
                 socket.emit('get_room_status', { 
                     roomId: lobbyId.trim().toUpperCase(), 
                     uid: currentUser.uid,
-                    name: currentUser.displayName || 'Pemain Kuis',
+                    name: currentUser.username || currentUser.name || 'Pemain Kuis',
                     photoURL: currentUser.photoURL || ''
                 });
                 hasRequestedStatus.current = true;
@@ -127,7 +127,7 @@ const QuizLobby = () => {
         if (!currentUser) return toast.error('Silakan login terlebih dahulu!');
         socket.emit('create_room', {
             uid: currentUser.uid,
-            name: currentUser.displayName || 'Host Mabar',
+            name: currentUser.username || currentUser.name || 'Host Mabar',
             photoURL: currentUser.photoURL || '',
             subject: selectedSubject
         });
@@ -145,7 +145,7 @@ const QuizLobby = () => {
         socket.emit('join_room', {
             roomId: cleanCode,
             uid: currentUser.uid,
-            name: currentUser.displayName || 'Penantang',
+            name: currentUser.username || currentUser.name || 'Penantang',
             photoURL: currentUser.photoURL || ''
         });
     };

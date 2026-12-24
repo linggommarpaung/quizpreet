@@ -1,45 +1,43 @@
 // client/src/pages/VerificationPage.jsx
 
 import React from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import styles from './VerificationPage.module.css'; // Buat file CSS ini
+import EmailVerificationCard from '../components/ui/EmailVerificationCard';
+import styles from './AuthPage.module.css';
 
 const VerificationPage = () => {
-    const { currentUser, resendVerificationEmail, signOut } = useAuth();
+    const { currentUser, checkEmailVerification, resendVerificationEmail, signOut } = useAuth();
     const navigate = useNavigate();
 
-    const handleResendEmail = () => {
-        resendVerificationEmail();
+    const handleBackToLogin = async () => {
+        await signOut();
+        navigate('/auth');
     };
 
-    const handleSignOut = () => {
-        signOut();
-        navigate('/');
-    }
-
     return (
-        <div className={styles.verificationContainer}>
-            <div className={styles.verificationCard}>
-                <h2>Verifikasi Email Anda</h2>
-                <p>
-                    Terima kasih telah mendaftar! Sebuah link verifikasi telah dikirim ke 
-                    <strong>{currentUser?.email}</strong>.
-                </p>
-                <p>
-                    Silakan periksa kotak masuk Anda (dan folder spam) dan klik link tersebut untuk melanjutkan.
-                </p>
-                <div className={styles.buttonGroup}>
-                    <button onClick={handleResendEmail} className={styles.resendButton}>
-                        Kirim Ulang Email
-                    </button>
-                    <button onClick={handleSignOut} className={styles.logoutButton}>
-                        Logout
-                    </button>
-                </div>
-                <p className={styles.infoText}>
-                    Setelah email Anda terverifikasi, Anda akan dapat login.
-                </p>
+        <div className={styles.authPageContainer}>
+            <div className={styles.ambientLayer} aria-hidden="true">
+                <div className={`${styles.ambientOrb} ${styles.orbOne}`} />
+                <div className={`${styles.ambientOrb} ${styles.orbTwo}`} />
+            </div>
+
+            <div className={styles.authCard}>
+                <Link to="/" className={styles.brandMark} aria-label="Kembali ke beranda QuizPride">
+                    <img
+                        src="/quizpride-logo.png"
+                        alt="QuizPride"
+                        className={styles.brandLogo}
+                    />
+                </Link>
+
+                <EmailVerificationCard
+                    email={currentUser?.email || 'email kamu'}
+                    mode="login"
+                    onCheckVerified={checkEmailVerification}
+                    onResendEmail={resendVerificationEmail}
+                    onBackToLogin={handleBackToLogin}
+                />
             </div>
         </div>
     );

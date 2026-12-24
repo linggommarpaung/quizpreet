@@ -2,8 +2,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 // 1. IMPORT_STORAGE DARI CONFIGURASI FIREBASE KAMU
-import { db, storage } from '../../config/firebaseConfig';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { storage } from '../../config/firebaseConfig';
+import { getDummyChapterById, updateDummyChapter } from '../../data/dummyData';
 // 2. IMPORT UNTUK KEPERLUAN UPLOAD FILE PDF KE STORAGE
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import toast, { Toaster } from 'react-hot-toast';
@@ -51,11 +51,10 @@ const ChapterContentManager = ({ subjectId, chapterId, onBack }) => {
     const fetchChapterDetail = async () => {
       setLoading(true);
       try {
-        const docRef = doc(db, 'chapters', chapterId);
-        const docSnap = await getDoc(docRef);
+        // [DUMMY SEMENTARA] Collection `chapters` sedang nonaktif di Firestore
+        const data = getDummyChapterById(chapterId);
 
-        if (docSnap.exists()) {
-          const data = docSnap.data();
+        if (data) {
           setChapter(data);
           setPdfUrl(data.pdfUrl || '');
           setLatihanJson(data.latihanSoal ? JSON.stringify(data.latihanSoal, null, 2) : '');
@@ -88,7 +87,7 @@ const ChapterContentManager = ({ subjectId, chapterId, onBack }) => {
         return;
       }
       setNewPdfFile(file);
-      toast.success('File PDF baru siap diunggah! 📄');
+      toast.success('File PDF baru siap diunggah!');
     }
   };
 
@@ -111,10 +110,10 @@ const ChapterContentManager = ({ subjectId, chapterId, onBack }) => {
 
         if (type === 'latihan') {
           setLatihanJson(formattedJson);
-          toast.success('File JSON Latihan berhasil dimuat! 📄');
+          toast.success('File JSON Latihan berhasil dimuat!');
         } else if (type === 'ulangan') {
           setUlanganJson(formattedJson);
-          toast.success('File JSON Mini Ulangan berhasil dimuat! 📄');
+          toast.success('File JSON Mini Ulangan berhasil dimuat!');
         }
       } catch (error) {
         toast.error('Isi file JSON tidak valid! Periksa sintaksisnya.');
@@ -167,8 +166,6 @@ const ChapterContentManager = ({ subjectId, chapterId, onBack }) => {
         }
       }
   
-      const docRef = doc(db, 'chapters', chapterId);
-
       const updatedData = {
         pdfUrl: finalPdfUrl.trim(), // Memakai hasil link final berkas terunggah
         latihanSoal: parsedLatihan,
@@ -176,14 +173,15 @@ const ChapterContentManager = ({ subjectId, chapterId, onBack }) => {
         updatedAt: new Date()
       };
 
-      await updateDoc(docRef, updatedData);
+      // [DUMMY SEMENTARA] Simpan pembaruan bab ke memori lokal
+      updateDummyChapter(chapterId, updatedData);
 
       // Perbarui lokal state URL jika berhasil
       setPdfUrl(finalPdfUrl);
       setNewPdfFile(null); // Reset file handler
       if (fileInputPdfRef.current) fileInputPdfRef.current.value = '';
 
-      toast.success('Isi konten bab sukses diperbarui! 💾');
+      toast.success('Isi konten bab sukses diperbarui!');
     } catch (error) {
       toast.dismiss('pdfUploadProgress');
       toast.error(error.message || 'Gagal menyimpan isi konten.');

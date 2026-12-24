@@ -1,35 +1,77 @@
 /* client/src/pages/ProfilePage.module.css */
+/* Styling halaman profil, tombol admin khusus role admin, dan editor foto — selaras token global */
 
 .profileContainer {
-  background-color: var(--background-color, #f8fafc);
-  padding: 20px 16px 95px 16px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: max(20px, env(safe-area-inset-top)) 16px var(--bottom-dock-clearance);
   min-height: 100vh;
-  width: 100%;
-  box-sizing: border-box;
-  transition: background-color 0.3s ease;
+  background-color: var(--background-color);
+  font-family: var(--font-sans);
+  transition: background-color 0.25s ease;
 }
 
-/* --- SEAMLESS HEADER --- */
+/* ==================== HEADER PROFIL ==================== */
 .profileHeader {
+  position: relative;
   text-align: center;
-  margin-bottom: 24px;
-  margin-top: 4px;
+  min-height: 44px;
+  margin: 4px 0 24px;
+  padding: 0 48px;
+}
+
+.adminTopLeftBtn {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(29, 144, 245, 0.25);
+  background-color: var(--primary-soft-bg);
+  color: var(--primary-color);
+  font-size: 1.05rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px -6px var(--primary-shadow-color);
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.16s ease;
+}
+
+.adminTopLeftBtn:hover {
+  background-color: var(--primary-color);
+  color: #ffffff;
+  transform: translateY(-50%) scale(1.04);
+}
+
+.adminTopLeftBtn:active {
+  transform: translateY(-50%) scale(0.94);
+}
+
+:global([data-theme='dark']) .adminTopLeftBtn {
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+:global([data-theme='dark']) .adminTopLeftBtn:hover {
+  background-color: var(--primary-dark-color);
 }
 
 .headerTitle {
-  font-size: 1.25rem;
+  margin: 0 0 3px;
+  font-size: 1.28rem;
   font-weight: 800;
-  color: var(--text-color, #0f172a);
-  margin: 0 0 3px 0;
+  letter-spacing: -0.02em;
+  color: var(--text-color);
 }
 
 .headerSub {
-  font-size: 0.76rem;
-  color: #64748b;
   margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-color-muted);
 }
 
-/* --- AVATAR LAYOUT --- */
+/* ==================== AVATAR ==================== */
 .avatarSection {
   display: flex;
   flex-direction: column;
@@ -39,69 +81,65 @@
 
 .avatarWrapper {
   position: relative;
-  width: 86px;
-  height: 86px;
+  width: 88px;
+  height: 88px;
   border-radius: 50%;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.06);
+  box-shadow: var(--shadow-card);
 }
 
-.profileAvatar {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  border: 3px solid var(--card-bg, #ffffff);
-}
-
+.profileAvatar,
 .avatarFallback {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background-color: var(--primary-color, #2563eb);
-  color: #ffffff;
+  border: 3px solid var(--card-bg);
+}
+
+.profileAvatar { object-fit: cover; }
+
+.avatarFallback {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 700;
+  background: linear-gradient(135deg, #1d4ed8, var(--primary-deep));
+  color: #ffffff;
+  font-weight: 800;
   font-size: 2rem;
-  border: 3px solid var(--card-bg, #ffffff);
 }
 
 .editOverlay {
   position: absolute;
   bottom: 0;
   right: 0;
-  background-color: var(--primary-color, #2563eb);
-  color: #ffffff;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
+  width: 28px;
+  height: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: 50%;
+  background-color: var(--primary-color);
+  color: #ffffff;
   font-size: 0.72rem;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.2);
 }
 
-.hiddenInput {
-  display: none;
-}
+.hiddenInput { display: none; }
 
 .uploadStatusText {
-  font-size: 0.72rem;
-  color: var(--primary-color, #2563eb);
-  margin: 6px 0 0 0;
-  font-weight: 600;
+  margin: 8px 0 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--primary-color);
 }
 
-/* --- INPUT GROUP STYLING --- */
+/* ==================== FORM DATA PROFIL ==================== */
 .profileForm {
   display: flex;
   flex-direction: column;
   gap: 16px;
   max-width: 500px;
-  margin: 0 auto 32px auto;
+  margin: 0 auto 30px;
 }
 
 .inputGroup {
@@ -111,25 +149,23 @@
 }
 
 .inputGroup label {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  color: var(--text-color, #334155);
+  color: var(--text-color);
 }
 
 .inputGroup input {
-  background-color: var(--card-bg, #ffffff);
-  border: 1px solid var(--border-color, #e2e8f0);
-  color: var(--text-color, #0f172a);
-  padding: 11px 14px;
-  border-radius: 12px;
-  font-size: 0.86rem;
+  padding: 12px 14px;
+  background-color: var(--input-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-color);
+  font-size: 0.88rem;
   outline: none;
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-.inputGroup input:focus {
-  border-color: var(--primary-color, #2563eb);
-}
+.inputGroup input:focus { border-color: var(--primary-color); }
 
 .disabledInput {
   opacity: 0.65;
@@ -137,31 +173,32 @@
 }
 
 .saveButton {
-  background-color: var(--primary-color, #2563eb);
-  color: #ffffff;
-  border: none;
+  margin-top: 4px;
   padding: 12px;
-  border-radius: 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, #2596f5 0%, #1182ed 100%);
+  color: #ffffff;
   font-weight: 700;
-  font-size: 0.88rem;
-  cursor: pointer;
-  margin-top: 6px;
-  box-shadow: 0 3px 8px rgba(37, 99, 235, 0.15);
+  font-size: 0.9rem;
+  box-shadow: 0 8px 18px -6px var(--primary-shadow-color);
 }
 
-/* --- AREA KEAMANAN --- */
+.saveButton:hover:not(:disabled) { transform: translateY(-1px); }
+
+/* ==================== KEAMANAN AKUN ==================== */
 .securitySection {
   max-width: 500px;
   margin: 0 auto;
-  border-top: 1px solid var(--border-color, #e2e8f0);
   padding-top: 20px;
+  border-top: 1px solid var(--border-color);
 }
 
 .securitySection h3 {
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--text-color, #0f172a);
-  margin: 0 0 12px 0;
+  margin: 0 0 12px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text-color);
 }
 
 .securityActions {
@@ -171,12 +208,11 @@
 }
 
 .securityActions button {
+  padding: 12px 14px;
   border: none;
-  padding: 11px 14px;
-  border-radius: 12px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
+  border-radius: var(--radius-md);
+  font-size: 0.84rem;
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -184,66 +220,65 @@
 }
 
 .resetBtn {
-  background-color: rgba(37, 99, 235, 0.08);
-  color: var(--primary-color, #2563eb);
+  background-color: var(--primary-soft-bg);
+  color: var(--primary-color);
 }
 
 .deleteBtn {
-  background-color: rgba(239, 68, 68, 0.08);
-  color: #ef4444;
+  background-color: rgba(239, 68, 68, 0.1);
+  color: var(--danger-color);
 }
 
-/* --- ✂️ OVERLAY MODAL --- */
+/* ==================== EDITOR CROP FOTO ==================== */
 .editorOverlay {
   position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background-color: rgba(0, 0, 0, 0.88);
-  backdrop-filter: blur(4px);
+  inset: 0;
+  padding: 16px;
+  background-color: rgba(2, 6, 23, 0.86);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 3000;
-  padding: 16px;
 }
 
 .editorBox {
-  background-color: var(--card-bg, #ffffff);
-  border-radius: 20px;
-  padding: 18px;
   width: 100%;
   max-width: 320px;
-  box-sizing: border-box;
+  padding: 20px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
 }
 
 .editorBox h3 {
-  margin: 0 0 4px 0;
-  font-size: 0.95rem;
-  font-weight: 800;
-  color: var(--text-color, #0f172a);
+  margin: 0 0 4px;
   text-align: center;
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--text-color);
 }
 
 .guideText {
-  font-size: 0.68rem;
-  color: #64748b;
+  margin: 0 0 14px;
   text-align: center;
-  margin: 0 0 14px 0;
+  font-size: 0.72rem;
+  color: var(--text-color-muted);
 }
 
-/* 📦 Viewport Kotak Persegi: Kunci gerakan interaksi zoom bawaan browser */
 .cropViewportSquare {
+  position: relative;
   width: 220px;
   height: 220px;
-  margin: 0 auto 18px auto;
-  border-radius: 12px;
-  border: 3px solid var(--primary-color, #2563eb);
-  position: relative;
-  overflow: hidden;
+  margin: 0 auto 18px;
+  border-radius: var(--radius-md);
+  border: 3px solid var(--primary-color);
   background-color: #0d1117;
-  touch-action: none; 
+  overflow: hidden;
+  touch-action: none;
 }
 
-/* Mengubah behavior gambar pratinjau agar dinamis mengikuti kalkulasi inisialisasi */
 .previewSourceImg {
   position: absolute;
   top: 0;
@@ -253,17 +288,17 @@
   transform-origin: center center;
 }
 
-/* 🟥 GRID UI/UX INTERAKTIF (Rule of Thirds) */
+/* Garis bantu Rule of Thirds */
 .gridLayer {
   position: absolute;
-  top: 0; left: 0; right: 0; bottom: 0;
-  pointer-events: none; 
+  inset: 0;
+  pointer-events: none;
 }
 
 .gridLineH1, .gridLineH2, .gridLineV1, .gridLineV2 {
   position: absolute;
   background-color: rgba(255, 255, 255, 0.35);
-  box-shadow: 0 0 1px rgba(0,0,0,0.4);
+  box-shadow: 0 0 1px rgba(0, 0, 0, 0.4);
 }
 
 .gridLineH1 { top: 33.33%; left: 0; right: 0; height: 1px; }
@@ -271,41 +306,36 @@
 .gridLineV1 { left: 33.33%; top: 0; bottom: 0; width: 1px; }
 .gridLineV2 { left: 66.66%; top: 0; bottom: 0; width: 1px; }
 
-.actionToolRow {
+.actionToolRow,
+.editorFooter {
   display: flex;
   gap: 10px;
-  margin-bottom: 20px;
 }
+
+.actionToolRow { margin-bottom: 18px; }
 
 .actionToolRow button {
   flex: 1;
-  background-color: var(--background-color, #f1f5f9);
-  border: 1px solid var(--border-color, #e2e8f0);
-  color: var(--text-color, #334155);
   padding: 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color-light);
+  color: var(--text-color);
   font-size: 0.78rem;
   font-weight: 700;
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
 
-.editorFooter {
-  display: flex;
-  gap: 10px;
-}
-
 .editorFooter button {
   flex: 1;
-  border: none;
   padding: 11px;
-  border-radius: 12px;
+  border: none;
+  border-radius: var(--radius-md);
   font-size: 0.84rem;
   font-weight: 700;
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -313,61 +343,63 @@
 }
 
 .cancelCropBtn {
-  background-color: #f1f5f9;
-  color: #64748b;
+  background-color: var(--background-color-light);
+  color: var(--text-color-muted);
 }
 
 .applyCropBtn {
-  background-color: var(--primary-color, #2563eb);
+  background-color: var(--primary-color);
   color: #ffffff;
 }
 
-/* --- BANNER OVERLAY MODAL --- */
+/* ==================== MODAL HAPUS AKUN ==================== */
 .modalOverlay {
   position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background-color: rgba(0, 0, 0, 0.6);
+  inset: 0;
+  padding: 20px;
+  background-color: var(--modal-overlay-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 4000;
-  padding: 20px;
 }
 
 .modalContent {
-  background-color: var(--card-bg, #ffffff);
-  padding: 20px;
-  border-radius: 18px;
-  max-width: 340px;
   width: 100%;
+  max-width: 340px;
+  padding: 22px;
   text-align: center;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
 }
 
 .modalContent h2 {
+  margin: 0 0 10px;
   font-size: 1.1rem;
-  color: #ef4444;
-  margin: 0 0 10px 0;
   font-weight: 800;
+  color: var(--danger-color);
 }
 
 .modalContent p {
-  font-size: 0.78rem;
-  color: #64748b;
-  line-height: 1.4;
-  margin: 0 0 16px 0;
+  margin: 0 0 16px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-color-muted);
 }
 
 .confirmationInput {
   width: 100%;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid #ef4444;
-  background-color: rgba(239, 68, 68, 0.02);
-  color: var(--text-color, #0f172a);
-  box-sizing: border-box;
-  font-size: 0.82rem;
-  outline: none;
   margin-bottom: 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger-color);
+  background-color: rgba(239, 68, 68, 0.04);
+  color: var(--text-color);
+  font-size: 0.84rem;
+  outline: none;
 }
 
 .modalActions {
@@ -375,28 +407,26 @@
   gap: 10px;
 }
 
-.modalButtonCancel, .modalButtonConfirm {
+.modalButtonCancel,
+.modalButtonConfirm {
   flex: 1;
   padding: 10px;
   border: none;
-  border-radius: 8px;
-  font-size: 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
   font-weight: 700;
-  cursor: pointer;
 }
 
 .modalButtonCancel {
-  background-color: #f1f5f9;
-  color: #64748b;
+  background-color: var(--background-color-light);
+  color: var(--text-color-muted);
 }
 
 .modalButtonConfirm {
-  background-color: #ef4444;
+  background-color: var(--danger-color);
   color: #ffffff;
 }
 
 @media (min-width: 768px) {
-  .profileContainer {
-    padding: 24px 22% 100px 22%;
-  }
+  .profileContainer { padding: 28px 24px 116px; }
 }

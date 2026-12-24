@@ -1,12 +1,23 @@
 /* client/src/components/ui/DailyPathDashboard.module.css */
 
 .dashboardContainer {
-    background-color: var(--background-color, #f8fafc); 
-    padding: 16px;
-    min-height: 100vh;
+    --db-bg: var(--background-color);
+    --db-card: var(--card-bg);
+    --db-border: var(--border-color);
+    --db-text: var(--text-color);
+    --db-muted: var(--text-color-muted);
+    --db-subtle: var(--text-color-subtle);
+    --db-blue: var(--primary-color);
+    --db-shadow: var(--shadow-card);
+    --db-shadow-hover: var(--shadow-hover);
+
+    max-width: 720px;
+    margin: 0 auto;
+    padding: max(20px, env(safe-area-inset-top)) 16px 108px;
     width: 100%;
     box-sizing: border-box;
-    transition: background-color 0.3s ease;
+    font-family: var(--font-sans);
+    color: var(--db-text);
 }
 
 /* --- PROFILE TOP HEADER --- */
@@ -14,83 +25,387 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 16px;
+    gap: 12px;
+    margin-bottom: 18px;
 }
 
 .userGreet {
     display: flex;
     align-items: center;
     gap: 12px;
+    min-width: 0;
+    flex: 1;
 }
 
-.avatarMini {
-    width: 44px;
-    height: 44px;
+.avatarRing {
+    width: 56px;
+    height: 56px;
     border-radius: 50%;
+    padding: 3px;
+    flex-shrink: 0;
+    background: conic-gradient(from 210deg, #ec4899, #f97316, #eab308, #22c55e, #06b6d4, #6366f1, #ec4899);
+    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.45);
+}
+
+.avatarMini,
+.avatarInitialFallback {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    border: 2.5px solid var(--db-card);
+    box-sizing: border-box;
     object-fit: cover;
-    border: 2px solid var(--border-color, #ffffff);
-    box-shadow: 0 2px 6px rgba(0,0,0,0.05);
 }
 
 .avatarInitialFallback {
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    background-color: var(--primary-color, #2563eb);
+    background: linear-gradient(135deg, #1d4ed8, #0284c7);
     color: #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-weight: 700;
-    font-size: 1.1rem;
+    font-weight: 800;
+    font-size: 1.2rem;
+}
+
+.greetTextWrapper {
+    min-width: 0;
+    flex: 1;
 }
 
 .greetTextWrapper h2 {
-    margin: 0;
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--text-color, #0f172a);
+    margin: 0 0 6px;
+    font-size: 1.28rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--db-text);
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-.greetTextWrapper p {
-    margin: 0;
-    font-size: 0.76rem;
-    color: #64748b;
+.levelRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
-.notificationBtn {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px solid var(--border-color, #e2e8f0);
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    color: var(--text-color, #64748b);
+.levelBadge {
+    background-color: #fef3c7;
+    color: #b45309;
+    padding: 3px 9px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    line-height: 1.2;
+    flex-shrink: 0;
+}
+
+:global([data-theme='dark']) .levelBadge {
+    background-color: rgba(245, 158, 11, 0.2);
+    color: #fbbf24;
+}
+
+.xpBarTrack {
+    position: relative;
+    flex: 1;
+    max-width: 190px;
+    height: 18px;
+    border-radius: 999px;
+    background-color: #e2e8f0;
+    overflow: hidden;
+}
+
+:global([data-theme='dark']) .xpBarTrack {
+    background-color: #1e293b;
+}
+
+.xpBarFill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #3b82f6 0%, #0ea5e9 52%, #10b981 100%);
+    transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.xpBarLabel {
+    position: absolute;
+    inset: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    cursor: pointer;
-    font-size: 0.8rem;
+    font-size: 0.67rem;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: 0.01em;
+    font-variant-numeric: tabular-nums;
 }
 
-/* --- STATS CARD ROW (ADAPTIF TEMA & MENYATU) --- */
+:global([data-theme='dark']) .xpBarLabel {
+    color: #f8fafc;
+}
+
+.trendBtn {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
+    color: var(--db-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 0.96rem;
+    flex-shrink: 0;
+    box-shadow: var(--db-shadow);
+    transition: transform 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.trendBtn:hover,
+.settingsBtnActive {
+    transform: translateY(-2px);
+    border-color: var(--db-blue);
+    color: var(--db-blue);
+}
+
+.settingsGroup {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.settingsDropdown {
+    position: absolute;
+    right: 0;
+    top: 48px;
+    background: var(--db-card);
+    border: 1px solid var(--db-border);
+    border-radius: 16px;
+    box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.22);
+    width: 248px;
+    max-height: 235px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+    padding: 8px;
+    z-index: 1010;
+    animation: dropdownIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settingsDropdown::-webkit-scrollbar {
+    width: 4px;
+}
+
+.settingsDropdown::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.settingsDropdown::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.45);
+    border-radius: 999px;
+}
+
+@keyframes dropdownIn {
+    from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.dropdownHeader {
+    padding: 8px 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--db-subtle);
+}
+
+.dropdownItem {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--db-text);
+}
+
+.soundLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.soundLabel svg {
+    color: var(--db-blue);
+    font-size: 0.95rem;
+}
+
+.iosSwitch {
+    position: relative;
+    width: 44px;
+    height: 25px;
+    padding: 2px;
+    border: none;
+    border-radius: 999px;
+    background-color: #cbd5e1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.22s ease;
+}
+
+:global([data-theme='dark']) .iosSwitch {
+    background-color: #334155;
+}
+
+.iosSwitchOn {
+    background-color: var(--db-blue);
+}
+
+.iosSwitchThumb {
+    display: block;
+    width: 21px;
+    height: 21px;
+    border-radius: 50%;
+    background-color: #ffffff;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+    transform: translateX(0);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.iosSwitchOn .iosSwitchThumb {
+    transform: translateX(19px);
+}
+
+.volumeControlRow {
+    padding: 4px 12px 10px;
+    transition: opacity 0.2s ease;
+}
+
+.volumeDisabled {
+    opacity: 0.45;
+}
+
+.volumeHeader {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--db-muted);
+}
+
+.volumeValue {
+    font-weight: 700;
+    color: var(--db-blue);
+    font-variant-numeric: tabular-nums;
+}
+
+.volumeSlider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(
+        to right,
+        var(--db-blue) 0%,
+        var(--db-blue) var(--vol-pct, 60%),
+        rgba(148, 163, 184, 0.3) var(--vol-pct, 60%),
+        rgba(148, 163, 184, 0.3) 100%
+    );
+    outline: none;
+    cursor: pointer;
+}
+
+.volumeSlider:disabled {
+    cursor: not-allowed;
+}
+
+.volumeSlider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid var(--db-blue);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+    cursor: pointer;
+    transition: transform 0.14s ease;
+}
+
+.volumeSlider::-webkit-slider-thumb:active {
+    transform: scale(1.15);
+}
+
+.volumeSlider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid var(--db-blue);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+    cursor: pointer;
+}
+
+.dropdownMenuBtn,
+.dropdownActionItemBtn {
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 10px 12px;
+    text-align: left;
+    font-family: inherit;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--db-text);
+    cursor: pointer;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transition: background-color 0.16s ease;
+}
+
+.dropdownMenuBtn:hover,
+.dropdownActionItemBtn:hover {
+    background-color: rgba(29, 144, 245, 0.08);
+}
+
+.logoutBtn {
+    color: #ef4444;
+}
+
+.logoutBtn:hover {
+    background-color: rgba(239, 68, 68, 0.09);
+}
+
+.dropdownDivider {
+    height: 1px;
+    background-color: var(--db-border);
+    margin: 6px 0;
+}
+
+/* --- STATS ROW CARD --- */
 .statsCard {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px solid var(--border-color, #f1f5f9);
-    border-radius: 14px;
-    padding: 14px 8px;
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
+    border-radius: 20px;
+    padding: 16px 10px;
     display: flex;
     justify-content: space-around;
     align-items: center;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
-    margin-bottom: 20px;
-    transition: background-color 0.3s ease, border-color 0.3s ease;
+    box-shadow: var(--db-shadow);
+    margin-bottom: 22px;
 }
 
 .statItem {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     flex: 1;
 }
 
@@ -100,440 +415,496 @@
 
 .statInfo span {
     display: block;
-    font-size: 0.62rem;
+    font-size: 0.66rem;
     font-weight: 700;
-    color: #94a3b8;
-    letter-spacing: 0.5px;
+    color: var(--db-subtle);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.statLabelMixed {
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    font-size: 0.72rem !important;
 }
 
 .statInfo strong {
-    font-size: 1.05rem;
+    font-size: 1.15rem;
     font-weight: 800;
-    color: var(--text-color, #0f172a);
+    color: var(--db-text);
+    font-variant-numeric: tabular-nums;
 }
 
-/* Warna Ikon Tetap Cerah Kontras */
-.statIconStar { color: #eab308; font-size: 1rem; }
-.statIconRank { color: #3b82f6; font-size: 1rem; }
-.statIconCoin { color: #f59e0b; font-size: 1rem; }
+.statIconStar { color: #eab308; font-size: 1.1rem; }
+.statIconRank { color: #2563eb; font-size: 1.1rem; }
+.statIconCoin { color: #f59e0b; font-size: 1.1rem; }
 
 .divider {
     width: 1px;
-    height: 22px;
-    background-color: var(--border-color, #e2e8f0);
+    height: 28px;
+    background-color: var(--db-border);
 }
 
-/* --- SECTION AREA LAYOUT --- */
-.sectionArea {
+/* --- SWIPEABLE CAROUSEL SECTION --- */
+.carouselSection {
     margin-bottom: 22px;
 }
 
-.sectionHeader {
+.carouselViewport {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    -webkit-overflow-scrolling: touch;
+    gap: 14px;
 }
 
-.sectionHeader h3 {
-    margin: 0;
-    font-size: 0.95rem;
-    font-weight: 700;
-    color: var(--text-color, #1e293b);
+.carouselViewport::-webkit-scrollbar {
+    display: none;
 }
 
-.sectionHeader span {
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: var(--primary-color, #2563eb);
-    cursor: pointer;
+.carouselSlide {
+    flex: 0 0 100%;
+    scroll-snap-align: start;
+    min-width: 0;
 }
-
-/* --- ZONA MATERI LIST --- */
-.quizList {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.quizItem {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px solid var(--border-color, #f1f5f9);
-    border-radius: 12px;
-    padding: 12px;
-    display: flex;
-    align-items: center;
-    cursor: pointer;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.01);
-    transition: background-color 0.3s ease, border-color 0.3s ease;
-}
-
-.quizLogoWrapper {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-right: 12px;
-    flex-shrink: 0;
-}
-
-.quizListIcon {
-    font-size: 1.05rem;
-}
-
-.quizInfo {
-    flex-grow: 1;
-}
-
-.quizInfo h4 {
-    margin: 0 0 2px 0;
-    font-size: 0.88rem;
-    font-weight: 700;
-    color: var(--text-color, #1e293b);
-}
-
-.quizInfo p {
-    margin: 0;
-    font-size: 0.72rem;
-    color: #64748b;
-}
-
-.arrowIcon {
-    color: #cbd5e1;
-    font-size: 0.78rem;
-}
-
-/* --- MODE MABAR GRID --- */
-.contestGrid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-}
-
-.contestCard {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px solid var(--border-color, #f1f5f9);
-    padding: 14px 10px;
-    border-radius: 14px;
-    text-align: center;
-    cursor: pointer;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.01);
-    transition: background-color 0.3s ease, border-color 0.3s ease;
-}
-
-.contestIconBg {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    margin: 0 auto 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.15rem;
-}
-
-.contestCard h4 {
-    margin: 0 0 3px 0;
-    font-size: 0.84rem;
-    font-weight: 700;
-    color: var(--text-color, #1e293b);
-}
-
-.contestCard p {
-    margin: 0;
-    font-size: 0.7rem;
-    color: #64748b;
-    line-height: 1.3;
-}
-
-.emptyCard {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px dashed var(--border-color, #e2e8f0);
-    padding: 18px;
-    text-align: center;
-    border-radius: 12px;
-    color: #64748b;
-    font-size: 0.8rem;
-}
-
-@media (min-width: 768px) {
-    .dashboardContainer {
-        padding: 24px 12%;
-    }
-}
-
-/* ==================== 🎮 MODAL START GAME FULLSCREEN STYLE ==================== */
-.fullscreenModalOverlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: rgba(15, 23, 42, 0.85); /* Overlay gelap transparan */
-    backdrop-filter: blur(8px); /* Efek kaca blur premium */
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 99999; /* Angka tinggi agar melompati elemen layout luar */
-    padding: 20px;
-}
-
-.gameModalContentBox {
-    background-color: var(--card-bg, #ffffff);
-    border: 2px solid var(--border-color, #e2e8f0);
-    border-radius: 24px;
-    padding: 28px 24px;
-    width: 100%;
-    max-width: 400px;
-    text-align: center;
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3), 0 10px 10px -5px rgba(0, 0, 0, 0.2);
-    animation: modalPopUpAnim 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-
-@keyframes modalPopUpAnim {
-    0% { transform: scale(0.85); opacity: 0; }
-    100% { transform: scale(1); opacity: 1; }
-}
-
-.gameIconPulseWrapper {
-    width: 70px;
-    height: 70px;
-    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin: 0 auto 16px auto;
-    box-shadow: 0 0 20px rgba(37, 99, 235, 0.4);
-    animation: pulseIconGame 2s infinite ease-in-out;
-}
-
-@keyframes pulseIconGame {
-    0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.5); }
-    70% { transform: scale(1.05); box-shadow: 0 0 0 15px rgba(37, 99, 235, 0); }
-    100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
-}
-
-.gamePadIcon {
-    color: #ffffff;
-    font-size: 2.2rem;
-}
-
-.gameModalContentBox h3 {
-    margin: 0 0 10px 0;
-    color: var(--text-color, #0f172a);
-    font-size: 1.35rem;
-    font-weight: 800;
-    letter-spacing: -0.3px;
-}
-
-.gameModalContentBox p {
-    margin: 0 0 24px 0;
-    color: var(--text-color-subtle, #64748b);
-    font-size: 0.85rem;
-    line-height: 1.6;
-}
-
-.enterGameModeBtn {
-    background: linear-gradient(135deg, #16a34a 0%, #15803d 100%); /* Hijau gaming mencolok */
-    border: none;
-    color: #ffffff;
-    width: 100%;
-    padding: 14px;
-    border-radius: 14px;
-    font-weight: 800;
-    font-size: 0.9rem;
-    letter-spacing: 0.5px;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(22, 163, 74, 0.3);
-    transition: all 0.2s ease;
-}
-
-.enterGameModeBtn:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 16px rgba(22, 163, 74, 0.4);
-    filter: brightness(1.1);
-}
-
-.enterGameModeBtn:active {
-    transform: translateY(0);
-}
-
-/* ==================== 🧱 INJEKSI STYLE SHORTCUT CARD MATERI & QUIZ ==================== */
 
 .sectionArea {
-    margin-bottom: 24px;
-    width: 100%;
-    box-sizing: border-box;
+    margin-bottom: 20px;
 }
 
 .sectionHeader {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
     margin-bottom: 12px;
 }
 
 .sectionHeader h3 {
     margin: 0;
-    font-size: 1rem;
-    font-weight: 700;
-    color: var(--text-color, #1e293b);
-    letter-spacing: -0.2px;
+    font-size: 1.06rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--db-text);
 }
 
 .seeAllLink {
-    font-size: 0.78rem;
+    background: none;
+    border: none;
+    padding: 4px 2px;
+    font-family: inherit;
+    font-size: 0.84rem;
     font-weight: 700;
-    color: var(--primary-color, #2563eb);
+    color: var(--db-blue);
     cursor: pointer;
-    transition: color 0.2s ease, opacity 0.2s ease;
-    user-select: none;
+    white-space: nowrap;
 }
 
 .seeAllLink:hover {
-    opacity: 0.8;
     text-decoration: underline;
 }
 
 .dailyPathListStack {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    width: 100%;
+    gap: 10px;
 }
 
-/* Base Card Style yang tadinya hilang */
 .pathChallengeCardRow {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px solid var(--border-color, #e2e8f0);
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
     padding: 14px 16px;
-    border-radius: 16px;
+    border-radius: 18px;
     display: flex;
     align-items: center;
     gap: 14px;
     cursor: pointer;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.02), 0 2px 4px -1px rgba(0, 0, 0, 0.01);
-    transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s ease, box-shadow 0.2s ease;
     width: 100%;
+    text-align: left;
+    font-family: inherit;
+    box-shadow: var(--db-shadow);
     box-sizing: border-box;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.18s ease,
+                box-shadow 0.2s ease;
 }
 
 .pathChallengeCardRow:hover {
     transform: translateY(-2px);
-    border-color: var(--primary-color, #2563eb);
-    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05), 0 4px 6px -2px rgba(0, 0, 0, 0.03);
+    border-color: var(--db-blue);
+    box-shadow: var(--db-shadow-hover);
+}
+
+.pathChallengeCardRow:active {
+    transform: scale(0.985);
 }
 
 .pathIconBoxLeft {
-    width: 42px;
-    height: 42px;
-    background-color: var(--secondary-bg, #f1f5f9);
-    border-radius: 12px;
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--primary-color, #2563eb);
     font-size: 1.15rem;
     flex-shrink: 0;
 }
 
+.iconToneBlue {
+    background-color: rgba(29, 144, 245, 0.12);
+    color: #1d90f5;
+}
+
+.iconToneGreen {
+    background-color: rgba(34, 197, 94, 0.14);
+    color: #16a34a;
+}
+
 .quizInfo {
-    flex-grow: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex: 1;
+    min-width: 0;
 }
 
 .quizInfo h4 {
-    margin: 0;
-    font-size: 0.9rem;
-    font-weight: 700;
-    color: var(--text-color, #0f172a);
-    line-height: 1.4;
+    margin: 0 0 2px;
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--db-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .quizInfo p {
     margin: 0;
-    font-size: 0.75rem;
-    color: var(--text-color-subtle, #64748b);
+    font-size: 0.8rem;
     font-weight: 500;
-}
-
-.actionStatusZoneRight {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-shrink: 0;
+    color: var(--db-muted);
 }
 
 .arrowIcon {
-    color: #cbd5e1;
-    font-size: 0.85rem;
-    transition: transform 0.2s ease;
+    color: var(--db-subtle);
+    font-size: 0.86rem;
+    flex-shrink: 0;
+    transition: transform 0.18s ease, color 0.18s ease;
 }
 
 .pathChallengeCardRow:hover .arrowIcon {
     transform: translateX(3px);
-    color: var(--primary-color, #2563eb);
+    color: var(--db-blue);
 }
 
-.emptyCard {
-    background-color: var(--card-bg, #ffffff);
-    border: 1px dashed var(--border-color, #cbd5e1);
-    padding: 24px;
-    text-align: center;
-    border-radius: 16px;
-    font-size: 0.82rem;
-    color: var(--text-color-subtle, #64748b);
-}
-
-/* Status Text Mini Badge */
 .statusDoneTxt {
     color: #16a34a;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 .statusProgressTxt {
-    color: #f59e0b;
-    font-weight: 600;
-}
-
-.badgeDoneLabel {
-    background-color: rgba(22, 163, 74, 0.1);
-    color: #16a34a;
-    font-size: 0.72rem;
+    color: #d97706;
     font-weight: 700;
-    padding: 4px 10px;
-    border-radius: 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
 }
 
-/* ==================== TAMBAH DI BAGIAN PALING BAWAH FILE ==================== */
-@keyframes bounceIn {
-    0% { transform: scale(0.3); opacity: 0; }
-    50% { transform: scale(1.05); opacity: 0.8; }
-    70% { transform: scale(0.9); opacity: 0.9; }
-    100% { transform: scale(1); opacity: 1; }
+/* Carousel pill indicators matching screenshot */
+.carouselIndicators {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 16px;
 }
 
-.bounceInAnim {
-    animation: bounceIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+.indicatorDot {
+    width: 18px;
+    height: 6px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background-color: #b7d2f2;
+    cursor: pointer;
+    transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
 }
 
-/* Animasi tambahan pada icon di dalam modal agar lebih hidup */
-.gameIconPulseWrapper span {
-    display: inline-block;
-    animation: iconWobble 2.5s infinite ease-in-out;
+.indicatorActive {
+    width: 28px;
+    background-color: #2589f5;
 }
 
-@keyframes iconWobble {
-    0%, 100% { transform: rotate(0deg) scale(1); }
-    20% { transform: rotate(-15deg) scale(1.1); }
-    40% { transform: rotate(10deg) scale(1.1); }
-    60% { transform: rotate(-10deg) scale(1.05); }
-    80% { transform: rotate(5deg) scale(1.05); }
+:global([data-theme='dark']) .indicatorDot {
+    background-color: #253b5e;
+}
+
+:global([data-theme='dark']) .indicatorActive {
+    background-color: #38bdf8;
+}
+
+/* --- MODE KOMPETISI (MABAR) --- */
+.contestGrid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+.contestCard {
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
+    padding: 20px 14px;
+    border-radius: 20px;
+    text-align: center;
+    cursor: pointer;
+    font-family: inherit;
+    box-shadow: var(--db-shadow);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.18s ease,
+                box-shadow 0.2s ease;
+}
+
+.contestCard:hover {
+    transform: translateY(-3px);
+    border-color: var(--db-blue);
+    box-shadow: var(--db-shadow-hover);
+}
+
+.contestCard:active {
+    transform: scale(0.98);
+}
+
+.contestIconBg {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3rem;
+}
+
+.contestBlue {
+    background-color: rgba(14, 165, 233, 0.14);
+    color: #0284c7;
+}
+
+.contestAmber {
+    background-color: rgba(245, 158, 11, 0.14);
+    color: #f59e0b;
+}
+
+.contestCard h4 {
+    margin: 0 0 4px;
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--db-text);
+}
+
+.contestCard p {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--db-muted);
+    line-height: 1.35;
+}
+
+.emptyCard {
+    background-color: var(--db-card);
+    border: 1px dashed var(--db-border);
+    padding: 20px;
+    text-align: center;
+    border-radius: 16px;
+    color: var(--db-muted);
+    font-size: 0.84rem;
+}
+
+/* ==================== MODAL TIPS FULLSCREEN ==================== */
+.fullscreenModalOverlay {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(15, 23, 42, 0.65);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 99999;
+    padding: 20px;
+}
+
+.gameModalContentBox {
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
+    border-radius: 24px;
+    padding: 28px 24px;
+    width: 100%;
+    max-width: 390px;
+    text-align: center;
+    box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.35);
+    animation: modalPopUpAnim 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes modalPopUpAnim {
+    from { transform: scale(0.9); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}
+
+.gameIconPulseWrapper {
+    width: 66px;
+    height: 66px;
+    background: linear-gradient(135deg, #f59e0b 0%, #eab308 100%);
+    border-radius: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 16px;
+    font-size: 1.9rem;
+    box-shadow: 0 12px 24px -8px rgba(234, 179, 8, 0.5);
+}
+
+.gameModalContentBox h3 {
+    margin: 0 0 10px;
+    color: var(--db-text);
+    font-size: 1.25rem;
+    font-weight: 800;
+}
+
+.gameModalContentBox p {
+    margin: 0 0 22px;
+    color: var(--db-muted);
+    font-size: 0.88rem;
+    line-height: 1.6;
+}
+
+.enterGameModeBtn {
+    background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 50%, #0284c7 100%);
+    border: none;
+    color: #ffffff;
+    width: 100%;
+    min-height: 46px;
+    padding: 12px;
+    border-radius: 14px;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 0.94rem;
+    cursor: pointer;
+    box-shadow: 0 10px 22px -8px rgba(29, 78, 216, 0.45);
+    transition: transform 0.16s ease;
+}
+
+.enterGameModeBtn:hover {
+    transform: translateY(-2px);
+}
+
+/* ==================== MODAL CONFIRMATION LOGOUT ==================== */
+.logoutModalOverlay {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 99999;
+    padding: 20px;
+}
+
+.logoutModalContent {
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
+    border-radius: 22px;
+    padding: 26px 24px;
+    width: 100%;
+    max-width: 350px;
+    text-align: center;
+    box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.28);
+    animation: modalPopUpAnim 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.logoutWarnIcon {
+    width: 52px;
+    height: 52px;
+    margin: 0 auto 14px;
+    border-radius: 16px;
+    background: rgba(239, 68, 68, 0.1);
+    color: #ef4444;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+}
+
+.logoutModalContent h3 {
+    margin: 0 0 8px;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--db-text);
+}
+
+.logoutModalContent p {
+    margin: 0 0 20px;
+    font-size: 0.84rem;
+    color: var(--db-muted);
+    line-height: 1.55;
+}
+
+.logoutModalActions {
+    display: flex;
+    gap: 10px;
+}
+
+.logoutCancelBtn,
+.logoutConfirmBtn {
+    flex: 1;
+    min-height: 44px;
+    padding: 10px;
+    border-radius: 12px;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition: transform 0.16s ease, background-color 0.16s ease;
+}
+
+.logoutCancelBtn {
+    background-color: rgba(148, 163, 184, 0.14);
+    border: 1px solid var(--db-border);
+    color: var(--db-text);
+}
+
+.logoutCancelBtn:hover {
+    background-color: rgba(148, 163, 184, 0.24);
+}
+
+.logoutConfirmBtn {
+    background-color: #ef4444;
+    border: none;
+    color: #ffffff;
+    box-shadow: 0 6px 14px -6px rgba(239, 68, 68, 0.5);
+}
+
+.logoutConfirmBtn:hover {
+    background-color: #dc2626;
+    transform: translateY(-1px);
+}
+
+@media (min-width: 768px) {
+    .dashboardContainer {
+        padding: 28px 24px 116px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .xpBarFill,
+    .indicatorDot,
+    .pathChallengeCardRow,
+    .contestCard,
+    .gameModalContentBox,
+    .settingsDropdown,
+    .logoutModalContent {
+        transition: none !important;
+        animation: none !important;
+    }
 }

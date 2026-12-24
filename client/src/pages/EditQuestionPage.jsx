@@ -1,8 +1,7 @@
 // client/src/pages/EditQuestionPage.jsx
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
-import { db } from '../config/firebaseConfig';
+import { getDummyDailyPathById, updateDummyDailyPath } from '../data/dummyData';
 import toast from 'react-hot-toast';
 import styles from './EditQuestionPage.module.css'; // Updated import
 import { FaArrowLeft, FaSave, FaSpinner } from 'react-icons/fa';
@@ -28,15 +27,14 @@ const EditQuestionPage = () => {
     const fetchAndPrepareData = useCallback(async () => {
         setLoading(true);
         try {
-            const themeRef = doc(db, 'dailyPaths', themeId);
-            const themeSnap = await getDoc(themeRef);
+            // [DUMMY SEMENTARA] Collection `dailyPaths` sedang nonaktif di Firestore
+            const themeData = getDummyDailyPathById(themeId);
 
-            if (!themeSnap.exists()) {
+            if (!themeData) {
                 toast.error("Tema tidak ditemukan.");
                 return navigate('/admin');
             }
             
-            const themeData = themeSnap.data();
             setTheme(themeData);
             
             const unitData = themeData.units.find(u => u.unitId === Number(unitId));
@@ -94,8 +92,6 @@ const EditQuestionPage = () => {
 
         setSaving(true);
         try {
-            const themeRef = doc(db, 'dailyPaths', themeId);
-            
             const updatedUnits = theme.units.map(u => {
                 if (u.unitId === Number(unitId)) {
                     let updatedQuestions;
@@ -113,7 +109,8 @@ const EditQuestionPage = () => {
                 return u;
             });
 
-            await updateDoc(themeRef, { units: updatedUnits });
+            // [DUMMY SEMENTARA] Simpan pembaruan pertanyaan ke memori lokal
+            updateDummyDailyPath(themeId, { units: updatedUnits });
 
             toast.success(`Pertanyaan berhasil ${isNew ? 'dibuat' : 'diperbarui'}!`);
             navigate(`/admin/quiz/edit-theme/${themeId}`);

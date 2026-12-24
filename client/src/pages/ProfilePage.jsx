@@ -8,13 +8,13 @@ import { toast } from 'react-hot-toast';
 import { FaPencil, FaShieldHalved, FaRotate, FaArrowsLeftRight, FaCheck, FaXmark, FaTrashCan } from 'react-icons/fa6';
 
 const ProfilePage = () => {
-  const { currentUser, updateUserProfile, sendPasswordReset, deleteAccount, updateProfilePicture } = useAuth();
+  const { currentUser, authProviders = [], updateUserProfile, sendPasswordReset, deleteAccount, updateProfilePicture } = useAuth();
   const navigate = useNavigate(); 
   const fileInputRef = useRef(null);
   const canvasRef = useRef(null);
 
   // State Profil Data
-  const [displayName, setDisplayName] = useState('');
+  const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -43,10 +43,13 @@ const ProfilePage = () => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [confirmationEmail, setConfirmationEmail] = useState('');
+  const [confirmationPassword, setConfirmationPassword] = useState('');
+  const requiresPasswordForDelete = authProviders.includes('password');
+  const isGoogleOnlyForDelete = !requiresPasswordForDelete && authProviders.includes('google.com');
 
   useEffect(() => {
     if (currentUser) {
-      setDisplayName(currentUser.displayName || '');
+      setName(currentUser.name || currentUser.displayName || '');
       setUsername(currentUser.username || (currentUser.email ? currentUser.email.split('@')[0] : ''));
     }
   }, [currentUser]);
@@ -214,15 +217,22 @@ const ProfilePage = () => {
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
-    if (!displayName.trim()) {
-      toast.error('Nama tidak boleh kosong.');
+    const cleanName = name.trim();
+    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9._]/g, '');
+    if (!cleanName) {
+      toast.error('Nama lengkap tidak boleh kosong.');
+      return;
+    }
+    if (cleanUsername.length < 3) {
+      toast.error('Username minimal 3 karakter.');
       return;
     }
     setLoading(true);
     try {
-      await updateUserProfile({ displayName, username });
+      await updateUserProfile({ name: cleanName, username: cleanUsername });
+      setUsername(cleanUsername);
       toast.success('Data profil berhasil diperbarui!');
-    } catch (err) {
+    } catch {
       toast.error('Gagal memperbarui data profil.');
     } finally {
       setLoading(false);
@@ -243,33 +253,55 @@ const ProfilePage = () => {
 
   const openDeleteModal = () => {
     setConfirmationEmail('');
+    setConfirmationPassword('');
     setShowDeleteModal(true);
   };
-  const closeDeleteModal = () => setShowDeleteModal(false);
+  const closeDeleteModal = () => {
+    setShowDeleteModal(false);
+    setConfirmationPassword('');
+  };
 
   const handleDeleteAccount = async () => {
     if (confirmationEmail.toLowerCase() !== currentUser.email.toLowerCase()) {
       toast.error('Email tidak cocok.');
       return;
     }
+    if (requiresPasswordForDelete && !confirmationPassword) {
+      toast.error('Masukkan kata sandi Anda untuk konfirmasi.');
+      return;
+    }
     setDeletingAccount(true);
     try {
-      await deleteAccount();
-    } catch (err) {
-      console.error(err);
+      await deleteAccount({ password: confirmationPassword });
+      setShowDeleteModal(false);
+      setConfirmationPassword('');
+    } catch {
+      // Error sudah ditangani dan ditampilkan oleh AuthContext; biarkan modal terbuka agar pengguna bisa memperbaiki input
     } finally {
       setDeletingAccount(false);
-      setShowDeleteModal(false);
     }
   };
 
-  const userInitial = currentUser?.displayName ? currentUser.displayName.charAt(0).toUpperCase() : 'U';
+  const userLabel = currentUser?.username || currentUser?.name || 'U';
+  const userInitial = userLabel.charAt(0).toUpperCase();
+  const isAdmin = currentUser?.role === 'admin';
 
   return (
     <>
       <div className={styles.profileContainer}>
         {/* --- PROFILE HEADER --- */}
         <header className={styles.profileHeader}>
+          {isAdmin && (
+            <button
+              type="button"
+              className={styles.adminTopLeftBtn}
+              onClick={() => navigate('/admin')}
+              title="Panel Admin"
+              aria-label="Panel Admin"
+            >
+              <FaShieldHalved aria-hidden="true" />
+            </button>
+          )}
           <h1 className={styles.headerTitle}>Profil Saya</h1>
           <p className={styles.headerSub}>Kelola foto profile dan informasi akun</p>
         </header>
@@ -299,13 +331,13 @@ const ProfilePage = () => {
         {/* --- FORM UPDATE DATA --- */}
         <form onSubmit={handleUpdateProfile} className={styles.profileForm}>
           <div className={styles.inputGroup}>
-            <label htmlFor="displayName">Nama Lengkap</label>
+            <label htmlFor="fullName">Nama Lengkap</label>
             <input
               type="text"
-              id="displayName"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Nama lengkap"
+              id="fullName"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Nama lengkap (untuk sertifikat)"
               required
             />
           </div>
@@ -316,8 +348,11 @@ const ProfilePage = () => {
               type="text"
               id="username"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Username"
+              onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ''))}
+              placeholder="Username tampil di game & chat"
+              minLength={3}
+              maxLength={20}
+              required
             />
           </div>
 
@@ -417,7 +452,13 @@ const ProfilePage = () => {
         <div className={styles.modalOverlay}>
           <div className={styles.modalContent}>
             <h2>Konfirmasi Hapus Akun</h2>
-            <p>Tindakan ini tidak bisa dibatalkan. Ketik email Anda untuk konfirmasi:</p>
+            <p>
+              {requiresPasswordForDelete
+                ? 'Tindakan ini tidak bisa dibatalkan. Ketik email dan kata sandi Anda untuk verifikasi ulang:'
+                : isGoogleOnlyForDelete
+                  ? 'Tindakan ini tidak bisa dibatalkan. Ketik email Anda lalu konfirmasi ulang melalui akun Google:'
+                  : 'Tindakan ini tidak bisa dibatalkan. Ketik email Anda untuk konfirmasi:'}
+            </p>
             <input
               type="text"
               value={confirmationEmail}
@@ -425,15 +466,31 @@ const ProfilePage = () => {
               placeholder="Email Anda"
               className={styles.confirmationInput}
               autoComplete="off"
+              disabled={deletingAccount}
             />
+            {requiresPasswordForDelete && (
+              <input
+                type="password"
+                value={confirmationPassword}
+                onChange={(e) => setConfirmationPassword(e.target.value)}
+                placeholder="Kata sandi saat ini"
+                className={styles.confirmationInput}
+                autoComplete="current-password"
+                disabled={deletingAccount}
+              />
+            )}
             <div className={styles.modalActions}>
-              <button onClick={closeDeleteModal} className={styles.modalButtonCancel}>Batal</button>
+              <button onClick={closeDeleteModal} className={styles.modalButtonCancel} disabled={deletingAccount}>Batal</button>
               <button 
                 onClick={handleDeleteAccount} 
                 className={styles.modalButtonConfirm} 
-                disabled={confirmationEmail.toLowerCase() !== currentUser?.email?.toLowerCase()}
+                disabled={
+                  deletingAccount ||
+                  confirmationEmail.toLowerCase() !== currentUser?.email?.toLowerCase() ||
+                  (requiresPasswordForDelete && !confirmationPassword)
+                }
               >
-                Hapus
+                {deletingAccount ? 'Menghapus...' : isGoogleOnlyForDelete ? 'Verifikasi & Hapus' : 'Hapus'}
               </button>
             </div>
           </div>

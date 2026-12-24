@@ -1,223 +1,95 @@
 // client/src/components/ui/MainLayout.jsx
 
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../../contexts/AuthContext';
-import ThemeSwitcher from '../ThemeSwitcher'; 
+import React, { Suspense } from 'react';
+import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import styles from './MainLayout.module.css';
-import { toast } from 'react-hot-toast'; // <-- DIPERBAIKI: Mengimpor toast agar toggleFullscreen tidak crash
-import { 
-    FaHouse, 
-    FaBookOpen, 
-    FaAward, 
-    FaCartShopping, 
+import OnboardingSurveyModal from './OnboardingSurveyModal';
+import {
+    FaHouse,
+    FaBookOpen,
+    FaAward,
     FaUser,
-    FaGear, 
-    FaRightFromBracket,
-    FaShieldHalved,
-    FaCircleQuestion,
-    FaGamepad
-} from 'react-icons/fa6'; 
+    FaCircleQuestion
+} from 'react-icons/fa6';
+
+const NAV_ITEMS = [
+    { key: 'home', path: '/dashboard', label: 'Utama', title: 'Dashboard Utama', icon: FaHouse },
+    { key: 'forum', path: '/forum', label: 'Materi', title: 'Materi & Forum', icon: FaBookOpen },
+    { key: 'leaderboard', path: '/leaderboard', label: 'Peringkat', title: 'Papan Peringkat', icon: FaAward },
+    { key: 'quiz', path: '/quiz', label: 'Quiz', title: 'Quiz', icon: FaCircleQuestion },
+    { key: 'profile', path: '/profile', label: 'Profil', title: 'Profil Saya', icon: FaUser }
+];
+
+const RouteInlineFallback = () => (
+    <div className={styles.routeFallback} aria-live="polite" aria-label="Memuat halaman">
+        <span className={styles.routeFallbackDot} />
+        <span className={styles.routeFallbackDot} />
+        <span className={styles.routeFallbackDot} />
+    </div>
+);
 
 const MainLayout = ({ children }) => {
-    const { currentUser, signOut } = useAuth();
     const navigate = useNavigate();
     const location = useLocation();
-    const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
-    const [showLogoutModal, setShowLogoutModal] = useState(false); 
-
-    const isAdmin = currentUser?.role === 'admin';
-    
-    const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
-
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(!!document.fullscreenElement);
-        };
-        document.addEventListener('fullscreenchange', handleFullscreenChange);
-        return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    }, []);
-
-    const toggleFullscreen = () => {
-        const elem = document.documentElement;
-        if (!document.fullscreenElement) {
-            if (elem.requestFullscreen) {
-                elem.requestFullscreen()
-                    .then(() => toast.success('Mode Game Imersif Aktif! 🎮🚀'))
-                    .catch((err) => console.log(`Gagal Fullscreen: ${err.message}`));
-            } else if (elem.webkitRequestFullscreen) { /* Safari */
-                elem.webkitRequestFullscreen();
-            } else if (elem.msRequestFullscreen) { /* IE11 */
-                elem.msRequestFullscreen();
-            }
-        } else {
-            if (document.exitFullscreen) {
-                document.exitFullscreen()
-                    .then(() => toast.success('Keluar dari Mode Imersif.'));
-            }
-        }
-        setShowSettingsDropdown(false); 
-    };
-
-    const triggerLogoutConfirmation = () => {
-        setShowSettingsDropdown(false);
-        setShowLogoutModal(true); 
-    };
-
-    const confirmSignOut = () => {
-        try {
-            setShowLogoutModal(false);
-            signOut(); 
-        } catch (error) {
-            console.error("Gagal keluar akun secara sistem:", error);
-            alert("Gagal logout, silakan coba lagi.");
-        }
-    };
 
     const getActiveNav = () => {
         const path = location.pathname;
-        if (path.includes('dashboard')) return 'home';
         if (path.includes('forum')) return 'forum';
         if (path.includes('leaderboard')) return 'leaderboard';
-        if (path.includes('quiz')) return 'quiz';
+        if (path.includes('quiz') || path.includes('contest')) return 'quiz';
         if (path.includes('profile')) return 'profile';
         return 'home';
     };
 
     const activeNav = getActiveNav();
+    const activeIndex = Math.max(0, NAV_ITEMS.findIndex((item) => item.key === activeNav));
+
+    const handleNavClick = (path) => {
+        if (location.pathname === path) return;
+        navigate(path);
+    };
 
     return (
         <div className={styles.qpDashboardContainer}>
-            {/* --- TOP NAVBAR --- */}
-            <header className={styles.topNavbar}>
-                <div className={styles.logoArea} onClick={() => navigate('/dashboard')}>
-                    <span className={styles.logoText}>QuizPreet</span>
-                    <span className={styles.logoBadge}>Olimpiade</span>
-                </div>
-
-                <div className={styles.userProfileWrapper}>
-                    {isAdmin && (
-                        <button 
-                            className={`${styles.iconBtn} ${styles.adminBtn}`}
-                            onClick={() => navigate('/admin')}
-                            title="Panel Admin"
-                        >
-                            <FaShieldHalved />
-                        </button>
-                    )}
-
-                    <div className={styles.settingsGroup}>
-                        <button 
-                            className={`${styles.iconBtn} ${showSettingsDropdown ? styles.activeBtn : ''}`}
-                            onClick={() => setShowSettingsDropdown(!showSettingsDropdown)}
-                            title="Pengaturan & Tema"
-                        >
-                            <FaGear />
-                        </button>
-
-                        {showSettingsDropdown && (
-                            <div className={styles.settingsDropdown}>
-                                <div className={styles.dropdownHeader}>Pengaturan</div>
-                                <div className={styles.dropdownItem}>
-                                    <span>Mode Gelap</span>
-                                    <ThemeSwitcher />
-                                </div>
-                                <div className={styles.dropdownDivider} />
-                                <button 
-                                    className={styles.dropdownMenuBtn} 
-                                    onClick={() => { navigate('/profile'); setShowSettingsDropdown(false); }}
-                                >
-                                    <FaGear /> Edit Profile
-                                </button>
-                                <button className={styles.dropdownActionItemBtn} onClick={toggleFullscreen}>
-                                    <span style={{ fontSize: '0.95rem' }}>{isFullscreen ? '🔲' : '📺'}</span>
-                                    <span>{isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}</span>
-                                </button>
-                                <div className={styles.dropdownDivider} />
-                                <button 
-                                    className={`${styles.dropdownMenuBtn} ${styles.logoutBtn}`} 
-                                    onClick={triggerLogoutConfirmation}
-                                >
-                                    <FaRightFromBracket /> Keluar Akun
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </header>
-
-            {/* --- MAIN CONTENT AREA --- */}
+            {/* --- MAIN CONTENT AREA (PERSISTENT SHELL, SMOOTH PAGE TRANSITION) --- */}
             <main className={styles.mainContent}>
-                {children}
+                <div key={activeNav} className={styles.pageStage}>
+                    <Suspense fallback={<RouteInlineFallback />}>
+                        {children ?? <Outlet />}
+                    </Suspense>
+                </div>
             </main>
 
-            {/* --- FLOATING BOTTOM NAVIGATION BAR --- */}
+            {/* --- iPHONE LIQUID GLASS FLOATING BOTTOM NAVIGATION BAR --- */}
             <div className={styles.navContainerFixed}>
-                <footer className={styles.qpBottomNavFloating}>
-                    <button
-                        className={`${styles.qpNavItem} ${activeNav === 'home' ? styles.active : ''}`}
-                        onClick={() => navigate('/dashboard')}
-                        title="Dashboard Utama"
-                    >
-                        <FaHouse className={styles.navIcon} />
-                        <span className={styles.navLabel}>Utama</span>
-                    </button>
-                    
-                    <button
-                        className={`${styles.qpNavItem} ${activeNav === 'forum' ? styles.active : ''}`}
-                        onClick={() => navigate('/forum')}
-                        title="Materi & Forum"
-                    >
-                        <FaBookOpen className={styles.navIcon} />
-                        <span className={styles.navLabel}>Materi</span>
-                    </button>
-                    
-                    <button
-                        className={`${styles.qpNavItem} ${activeNav === 'leaderboard' ? styles.active : ''}`}
-                        onClick={() => navigate('/leaderboard')}
-                        title="Papan Peringkat"
-                    >
-                        <FaAward className={styles.navIcon} />
-                        <span className={styles.navLabel}>Peringkat</span>
-                    </button>
-                    
-                    <button
-                        className={`${styles.qpNavItem} ${activeNav === 'quiz' ? styles.active : ''}`}
-                        onClick={() => navigate('/quiz')}
-                        title="quiz"
-                    >
-                        <FaCircleQuestion className={styles.navIcon} />
-                        <span className={styles.navLabel}>Quiz</span>
-                    </button>
-                    
-                    <button
-                        className={`${styles.qpNavItem} ${activeNav === 'profile' ? styles.active : ''}`}
-                        onClick={() => navigate('/profile')}
-                        title="Profil Saya"
-                    >
-                        <FaUser className={styles.navIcon} />
-                        <span className={styles.navLabel}>Profil</span>
-                    </button>
-                </footer>
+                <nav
+                    className={styles.qpBottomNavFloating}
+                    aria-label="Navigasi utama"
+                    style={{ '--active-idx': activeIndex, '--item-count': NAV_ITEMS.length }}
+                >
+                    <div className={styles.glassActivePill} aria-hidden="true" />
+                    {NAV_ITEMS.map((item) => {
+                        const IconComponent = item.icon;
+                        const isActive = activeNav === item.key;
+                        return (
+                            <button
+                                key={item.key}
+                                type="button"
+                                className={`${styles.qpNavItem} ${isActive ? styles.active : ''}`}
+                                onClick={() => handleNavClick(item.path)}
+                                title={item.title}
+                                aria-current={isActive ? 'page' : undefined}
+                            >
+                                <IconComponent className={styles.navIcon} aria-hidden="true" />
+                                <span className={styles.navLabel}>{item.label}</span>
+                            </button>
+                        );
+                    })}
+                </nav>
             </div>
-            
-            {showLogoutModal && (
-                <div className={styles.logoutModalOverlay} onClick={() => setShowLogoutModal(false)}>
-                    <div className={styles.logoutModalContent} onClick={(e) => e.stopPropagation()}>
-                        <div className={styles.logoutWarnIcon}>🚪</div>
-                        <h3>Mau Keluar Sekarang?</h3>
-                        <p>Kamu harus memasukkan kembali email dan kata sandi pada sesi berikutnya untuk masuk ke dashboard.</p>
-                        <div className={styles.logoutModalActions}>
-                            <button className={styles.logoutCancelBtn} onClick={() => setShowLogoutModal(false)}>
-                                Batal
-                            </button>
-                            <button className={styles.logoutConfirmBtn} onClick={confirmSignOut}>
-                                Keluar
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
+
+            {/* --- OVERLAY SURVEI ONBOARDING (SETELAH DAFTAR) --- */}
+            <OnboardingSurveyModal />
         </div>
     );
 };

@@ -1,0 +1,507 @@
+/* client/src/components/ui/HtmlMateriViewer.module.css */
+/* Tipografi dan styling kaya untuk konten HTML materi di mode terang maupun gelap */
+
+.viewerShell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--background-color);
+  overflow: hidden;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: max(12px, env(safe-area-inset-top)) 16px 12px;
+  background-color: var(--card-bg);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.backBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color);
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.backBtn:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.topBarMeta {
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+  overflow: hidden;
+}
+
+.topBarLabel {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fontControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+}
+
+.fontBtn {
+  border: none;
+  background: transparent;
+  color: var(--text-color);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 7px;
+  line-height: 1;
+}
+
+.fontBtn:hover:not(:disabled) {
+  background-color: var(--primary-soft-bg);
+  color: var(--primary-color);
+}
+
+.fontBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.scrollBody {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 18px 16px max(48px, calc(env(safe-area-inset-bottom) + 32px));
+}
+
+.articleCard {
+  max-width: 780px;
+  margin: 0 auto;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  padding: 24px 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.articleHeader {
+  padding-bottom: 18px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.metaLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.orderTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--primary-color);
+  background-color: var(--primary-soft-bg);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+}
+
+.subjectTag {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-color-muted);
+}
+
+.articleTitle {
+  margin: 0;
+  font-size: clamp(1.35rem, 3.4vw, 1.9rem);
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: var(--text-color);
+}
+
+/* ==================== TIPOGRAFI KONTEN HTML ==================== */
+.htmlContent,
+.htmlContent * {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  -ms-user-select: text;
+  user-select: text;
+}
+
+.htmlContent {
+  color: var(--text-color);
+  line-height: 1.78;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  font-family: var(--font-sans);
+}
+
+.htmlContent > *:first-child {
+  margin-top: 0;
+}
+
+.htmlContent > *:last-child {
+  margin-bottom: 0;
+}
+
+.htmlContent h1 {
+  font-size: 1.55em;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  margin: 1.4em 0 0.6em;
+  color: var(--text-color);
+}
+
+.htmlContent h2 {
+  font-size: 1.32em;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin: 1.4em 0 0.55em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-color);
+}
+
+.htmlContent h3 {
+  font-size: 1.14em;
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 1.25em 0 0.45em;
+  color: var(--text-color);
+}
+
+.htmlContent h4,
+.htmlContent h5,
+.htmlContent h6 {
+  font-size: 1em;
+  font-weight: 700;
+  margin: 1.1em 0 0.35em;
+  color: var(--text-color);
+}
+
+.htmlContent p {
+  margin: 0 0 1em;
+}
+
+.htmlContent strong,
+.htmlContent b {
+  font-weight: 700;
+  color: var(--text-color);
+}
+
+.htmlContent em,
+.htmlContent i {
+  font-style: italic;
+}
+
+.htmlContent u {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.htmlContent mark {
+  background-color: rgba(245, 158, 11, 0.28);
+  color: inherit;
+  padding: 0.08em 0.3em;
+  border-radius: 5px;
+}
+
+.htmlContent sub,
+.htmlContent sup {
+  font-size: 0.74em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+.htmlContent sup {
+  top: -0.45em;
+}
+
+.htmlContent sub {
+  bottom: -0.22em;
+}
+
+.htmlContent ul,
+.htmlContent ol {
+  margin: 0.4em 0 1.1em;
+  padding-left: 1.45em;
+}
+
+.htmlContent ul {
+  list-style-type: disc;
+}
+
+.htmlContent ol {
+  list-style-type: decimal;
+}
+
+.htmlContent li {
+  margin-bottom: 0.45em;
+  padding-left: 0.2em;
+}
+
+.htmlContent li > ul,
+.htmlContent li > ol {
+  margin-top: 0.35em;
+  margin-bottom: 0.35em;
+}
+
+.htmlContent blockquote {
+  margin: 1.2em 0;
+  padding: 14px 16px;
+  border-left: 4px solid var(--primary-color);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background-color: var(--primary-soft-bg);
+  color: var(--text-color);
+}
+
+.htmlContent blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.htmlContent hr {
+  border: none;
+  height: 1px;
+  background-color: var(--border-color);
+  margin: 1.6em 0;
+}
+
+.htmlContent a {
+  color: var(--primary-color);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 600;
+}
+
+.htmlContent a:hover {
+  color: var(--primary-hover-color);
+}
+
+.htmlContent code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.88em;
+  background-color: var(--background-color-light);
+  border: 1px solid var(--border-color);
+  padding: 0.14em 0.38em;
+  border-radius: 6px;
+  color: var(--primary-deep);
+}
+
+.htmlContent pre {
+  margin: 1.2em 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background-color: #0f172a;
+  color: #e2e8f0;
+  overflow-x: auto;
+  line-height: 1.6;
+  border: 1px solid var(--border-color);
+}
+
+.htmlContent pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: 0.88em;
+}
+
+.htmlContent table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25em 0;
+  display: block;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-size: 0.92em;
+  border-radius: var(--radius-sm);
+}
+
+.htmlContent thead {
+  background-color: var(--background-color-light);
+}
+
+.htmlContent th,
+.htmlContent td {
+  border: 1px solid var(--border-color);
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.htmlContent th {
+  font-weight: 700;
+  color: var(--text-color);
+  white-space: nowrap;
+}
+
+.htmlContent tbody tr:nth-child(even) {
+  background-color: rgba(148, 163, 184, 0.06);
+}
+
+.htmlContent img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 1.2em auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+}
+
+.htmlContent figure {
+  margin: 1.25em 0;
+  text-align: center;
+}
+
+.htmlContent figcaption {
+  margin-top: 8px;
+  font-size: 0.82em;
+  color: var(--text-color-muted);
+}
+
+.htmlContent details {
+  margin: 1em 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--background-color);
+}
+
+.htmlContent summary {
+  font-weight: 700;
+  color: var(--primary-color);
+  cursor: pointer;
+}
+
+.htmlContent details[open] summary {
+  margin-bottom: 10px;
+}
+
+/* ==================== NAVIGASI ANTAR MATERI ==================== */
+.lessonNav {
+  max-width: 780px;
+  margin: 16px auto 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.lessonNavBtn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-color);
+  text-align: left;
+  transition: border-color 0.16s ease, transform 0.14s ease;
+}
+
+.lessonNavBtn:hover {
+  border-color: var(--primary-color);
+  transform: translateY(-1px);
+}
+
+.lessonNavNext {
+  justify-content: space-between;
+  border-color: var(--primary-color);
+  background-color: var(--primary-soft-bg);
+}
+
+.navArrow {
+  flex-shrink: 0;
+  font-size: 0.88rem;
+  color: var(--primary-color);
+}
+
+.navText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.navTextRight {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.navHint {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-color-muted);
+}
+
+.navTitle {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+  .scrollBody {
+    padding: 24px 24px 64px;
+  }
+
+  .articleCard {
+    padding: 36px 40px;
+  }
+
+  .lessonNav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .lessonNavNext {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .navTextRight {
+    text-align: right;
+  }
+}

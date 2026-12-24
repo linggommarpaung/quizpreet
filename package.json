@@ -8,12 +8,16 @@
     "server"
   ],
   "scripts": {
-    "dev": "npm run build --workspace=client && node server/index.js",
+    "dev": "(test -f client/dist/index.html || npm run build --workspace=client) && node server/index.js",
     "start": "node server/index.js",
     "build": "npm run build --workspace=client",
     "lint": "npm run lint --workspace=client",
     "preview": "npm run preview --workspace=client",
     "install-all": "npm install",
     "b-d": "npm run build --workspace=client && firebase deploy"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.2",
+    "katex": "^0.19.1"
   }
 }

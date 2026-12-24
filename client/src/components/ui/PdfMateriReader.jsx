@@ -31,8 +31,9 @@ const PdfMateriReader = ({
             error={<p style={{ color: '#ef4444', fontSize: '0.85rem', padding: '10px' }}>Gagal memuat dokumen PDF.</p>}
           >
             <Page 
+              key={pdfPage}
               pageNumber={pdfPage} 
-              renderTextLayer={true} 
+              renderTextLayer={false} 
               renderAnnotationLayer={false}
               height={window.innerHeight * 0.55} 
             />

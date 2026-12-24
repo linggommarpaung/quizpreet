@@ -138,7 +138,7 @@ const LobbyGroupPage = () => {
                 socket.emit('join_group_room', { 
                     roomId: roomId.trim().toUpperCase(), 
                     uid: currentUser.uid,
-                    name: currentUser.displayName || 'Anggota Grup',
+                    name: currentUser.username || currentUser.name || 'Anggota Grup',
                     photoURL: currentUser.photoURL || ''
                 });
                 hasRequestedStatus.current = true;
@@ -317,7 +317,7 @@ const LobbyGroupPage = () => {
     const handleCreateGroupRoom = () => {
         if (!currentUser) return toast.error('Silakan login terlebih dahulu!');
         socket.emit('create_group_room', {
-            uid: currentUser.uid, name: currentUser.displayName || 'Host Grup', photoURL: currentUser.photoURL || '',
+            uid: currentUser.uid, name: currentUser.username || currentUser.name || 'Host Grup', photoURL: currentUser.photoURL || '',
             subject: selectedSubject, maxMembers, gameMode, matchType
         });
     };
@@ -328,7 +328,7 @@ const LobbyGroupPage = () => {
         setViewMode('inside');
         navigate(`/contest/group/lobby/${cleanCode}`);
         socket.emit('join_group_room', {
-            roomId: cleanCode, uid: currentUser.uid, name: currentUser.displayName || 'Anggota baru', photoURL: currentUser.photoURL || ''
+            roomId: cleanCode, uid: currentUser.uid, name: currentUser.username || currentUser.name || 'Anggota baru', photoURL: currentUser.photoURL || ''
         });
     };
 

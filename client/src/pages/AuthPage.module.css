@@ -1,148 +1,220 @@
 /* client/src/pages/AuthPage.module.css */
 
 .authPageContainer {
+    --ap-bg: #f3f7fd;
+    --ap-card: #ffffff;
+    --ap-border: #e3ecf8;
+    --ap-text: #0f172a;
+    --ap-text-muted: #5a6a82;
+    --ap-text-subtle: #8b9bb3;
+    --ap-navy: #1e3a8a;
+    --ap-azure: #0284c7;
+    --ap-shadow: 0 20px 50px -24px rgba(30, 58, 138, 0.18), 0 4px 16px -8px rgba(30, 58, 138, 0.08);
+
     display: flex;
     justify-content: center;
     align-items: center;
     min-height: 100vh;
-    background-color: var(--auth-bg, #f0f4f8); /* Warna latar belakang netral dan lembut */
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    padding: 28px 18px;
+    background-color: var(--ap-bg);
+    font-family: 'Plus Jakarta Sans', 'Poppins', sans-serif;
     position: relative;
+    overflow-x: clip;
+    box-sizing: border-box;
+    transition: background-color 0.25s ease;
+}
+
+:global([data-theme='dark']) .authPageContainer {
+    --ap-bg: #081120;
+    --ap-card: #0f1b31;
+    --ap-border: #1e3357;
+    --ap-text: #f1f5f9;
+    --ap-text-muted: #b0c0d8;
+    --ap-text-subtle: #7d92b2;
+    --ap-navy: #60a5fa;
+    --ap-azure: #38bdf8;
+    --ap-shadow: 0 24px 60px -24px rgba(2, 6, 23, 0.72);
+}
+
+.ambientLayer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
     overflow: hidden;
-    transition: background-color 0.3s ease;
-}
-
-.backgroundWave {
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    width: 200%;
-    height: 250px;
-    background: linear-gradient(to right, var(--wave-color-1, #6dd5ed), var(--wave-color-2, #2193b0));
-    border-radius: 50% 50% 0 0 / 100% 100% 0 0;
-    transform: translateY(60%) rotate(-5deg);
-    animation: waveAnimation 20s ease-in-out infinite alternate;
-    opacity: 0.6;
     z-index: 0;
-    transition: background 0.3s ease;
 }
 
-@keyframes waveAnimation {
-    from {
-        transform: translateY(60%) translateX(-25%) rotate(-5deg);
-    }
-    to {
-        transform: translateY(60%) translateX(0%) rotate(5deg);
-    }
+.ambientOrb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(76px);
+    opacity: 0.45;
+    will-change: transform;
+}
+
+.orbOne {
+    width: 44vw;
+    max-width: 500px;
+    aspect-ratio: 1;
+    top: -120px;
+    left: -100px;
+    background: radial-gradient(circle, rgba(56, 189, 248, 0.5) 0%, rgba(29, 78, 216, 0) 70%);
+    animation: authOrbOne 16s ease-in-out infinite alternate;
+}
+
+.orbTwo {
+    width: 46vw;
+    max-width: 520px;
+    aspect-ratio: 1;
+    bottom: -140px;
+    right: -110px;
+    background: radial-gradient(circle, rgba(29, 78, 216, 0.36) 0%, rgba(30, 58, 138, 0) 70%);
+    animation: authOrbTwo 19s ease-in-out infinite alternate;
+}
+
+@keyframes authOrbOne {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(40px, 32px, 0) scale(1.08); }
+}
+
+@keyframes authOrbTwo {
+    from { transform: translate3d(0, 0, 0) scale(1.04); }
+    to { transform: translate3d(-44px, -28px, 0) scale(0.96); }
 }
 
 .authCard {
     position: relative;
     z-index: 1;
-    background: var(--card-bg-transparent, rgba(255, 255, 255, 0.85));
-    backdrop-filter: blur(10px);
-    padding: 40px 35px;
-    border-radius: 20px;
-    box-shadow: 0 10px 30px var(--shadow-color-light, rgba(0, 0, 0, 0.1));
+    background: var(--ap-card);
+    padding: 36px 32px 34px;
+    border-radius: 26px;
+    box-shadow: var(--ap-shadow);
     width: 100%;
-    max-width: 400px;
+    max-width: 420px;
     text-align: center;
-    border: 1px solid var(--border-color-transparent, rgba(255, 255, 255, 0.2));
-    transition: transform 0.3s ease, box-shadow 0.3s ease, background 0.3s ease, border-color 0.3s ease;
+    border: 1px solid var(--ap-border);
+    box-sizing: border-box;
+    animation: cardEnter 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
 }
 
-.authCard:hover {
-    transform: translateY(-5px);
-    box-shadow: 0 15px 40px var(--shadow-color-dark, rgba(0, 0, 0, 0.15));
+@keyframes cardEnter {
+    from {
+        opacity: 0;
+        transform: translateY(18px) scale(0.985);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
-.authHeader h1 {
-    margin: 0 0 10px 0;
-    font-size: 2rem;
-    color: var(--text-color-heading, #1a2a4c);
-    font-weight: 700;
-    transition: color 0.3s ease;
-}
-
-.authHeader p {
-    margin: 0;
-    color: var(--text-color-subtle, #5a6b8c);
-    font-size: 1rem;
-    transition: color 0.3s ease;
-}
-
-.separator {
-    margin: 30px 0;
-    display: flex;
-    align-items: center;
-    text-align: center;
-    color: var(--separator-text-color, #9ab);
-}
-
-.separator::before,
-.separator::after {
-    content: '';
-    flex: 1;
-    border-bottom: 1px solid var(--separator-border-color, #cde);
-    transition: border-color 0.3s ease;
-}
-
-.separator span {
-    padding: 0 15px;
-    font-size: 0.8rem;
-    font-weight: 500;
-}
-
-.socialLogin {
-    margin-top: 30px;
-}
-
-.googleButton {
+.brandMark {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 12px;
-    padding: 12px 24px;
-    width: 100%;
-    font-size: 1rem;
-    font-weight: 600;
-    border-radius: 12px;
-    border: 1px solid var(--google-button-border-color, #dcdcdc);
-    background-color: var(--google-button-bg, #fff);
-    color: var(--google-button-text-color, #333);
-    cursor: pointer;
-    transition: background-color 0.3s ease, box-shadow 0.3s ease, color 0.3s ease;
+    font-size: 1.18rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    text-decoration: none;
+    margin-bottom: 18px;
+    transition: transform 0.18s ease, opacity 0.18s ease;
 }
 
-.googleButton:hover:not(:disabled) {
-    background-color: var(--google-button-hover-bg, #f7f7f7);
-    box-shadow: 0 2px 8px var(--shadow-color-light, rgba(0,0,0,0.08));
+.brandMark:hover {
+    transform: translateY(-1px);
+    opacity: 0.94;
 }
 
-.googleButton:disabled {
-    cursor: not-allowed;
-    opacity: 0.7;
+.brandLogo {
+    width: 92px;
+    height: 92px;
+    object-fit: contain;
+    border-radius: 18px;
+    background-color: #ffffff;
+    border: 1px solid var(--ap-border);
+    padding: 4px;
+    box-shadow: 0 8px 20px -10px rgba(30, 58, 138, 0.25);
 }
 
-.googleButton span {
-    line-height: 1;
+.brandPrimary {
+    color: var(--ap-azure);
+}
+
+.brandSecondary {
+    color: var(--ap-navy);
+}
+
+.modeTransition {
+    animation: modeFade 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes modeFade {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.authHeader {
+    margin-bottom: 26px;
+}
+
+.authHeader h1 {
+    margin: 0 0 10px;
+    font-size: 1.9rem;
+    line-height: 1.18;
+    letter-spacing: -0.03em;
+    color: var(--ap-text);
+    font-weight: 800;
+}
+
+.authHeader p {
+    margin: 0 auto;
+    max-width: 310px;
+    color: var(--ap-text-muted);
+    font-size: 0.95rem;
+    line-height: 1.55;
+    font-weight: 500;
 }
 
 .footerText {
-    margin-top: 30px;
-    font-size: 0.8rem;
-    color: var(--footer-text-color, #789);
+    margin: 22px auto 0;
+    max-width: 300px;
+    font-size: 0.78rem;
+    line-height: 1.55;
+    color: var(--ap-text-subtle);
 }
 
-.footerText p {
-    margin: 0;
-}
+@media (max-width: 480px) {
+    .authPageContainer {
+        padding: 18px 14px;
+    }
 
-/* Responsif */
-@media (max-width: 600px) {
     .authCard {
-        padding: 30px 25px;
-        margin: 0 15px;
-        box-shadow: 0 5px 20px var(--shadow-color-light, rgba(0, 0, 0, 0.1));
+        padding: 30px 22px 28px;
+        border-radius: 22px;
+    }
+
+    .authHeader h1 {
+        font-size: 1.7rem;
+    }
+
+    .authHeader p {
+        font-size: 0.9rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ambientOrb,
+    .authCard,
+    .modeTransition {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
     }
 }
