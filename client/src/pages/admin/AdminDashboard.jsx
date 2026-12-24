@@ -300,14 +300,13 @@ const AdminDashboard = () => {
   }));
 
   const handleToggleControl = (id) => {
+    const target = controls.find((ctrl) => ctrl.id === id);
+    if (!target) return;
+    const nextEnabled = !target.enabled;
     setControls((prev) =>
-      prev.map((ctrl) => {
-        if (ctrl.id !== id) return ctrl;
-        const nextEnabled = !ctrl.enabled;
-        toast.success(`${ctrl.title} ${nextEnabled ? 'diaktifkan' : 'dinonaktifkan'} (mode dummy).`);
-        return { ...ctrl, enabled: nextEnabled };
-      })
+      prev.map((ctrl) => (ctrl.id === id ? { ...ctrl, enabled: nextEnabled } : ctrl))
     );
+    toast.success(`${target.title} ${nextEnabled ? 'diaktifkan' : 'dinonaktifkan'} (mode dummy).`);
   };
 
   return (

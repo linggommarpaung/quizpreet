@@ -1,6 +1,6 @@
 // client/src/pages/admin/MateriEditorPage.jsx
 // Halaman tambah / edit materi di Firestore:
-// materi/{mapelId}/{babId}/{uidOtomatis} -> { createdAt, judul, konten, status, index }
+// materi/{mapelId}/{babId}/{uidOtomatis} -> { createdAt, judul, konten, status, index, latihanSoal }
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -12,8 +12,10 @@ import {
   FaEye,
   FaSquareRootVariable,
   FaPhotoFilm,
+  FaListCheck,
 } from 'react-icons/fa6';
 import RichMathContent from '../../components/ui/RichMathContent';
+import LatihanEditorTab from '../../components/admin/LatihanEditorTab';
 import {
   fetchBabInfo,
   fetchMateriInBab,
@@ -56,8 +58,9 @@ const MateriEditorPage = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [editorMode, setEditorMode] = useState('tulis'); // 'tulis' | 'pratinjau'
+  const [editorMode, setEditorMode] = useState('tulis'); // 'tulis' | 'latihan' | 'pratinjau'
   const [mediaList, setMediaList] = useState([]);
+  const [latihanSoal, setLatihanSoal] = useState([]);
   const textareaRef = useRef(null);
 
   const backPath = `/admin/materi/${encodeURIComponent(mapelId)}/${encodeURIComponent(babId)}`;
@@ -87,6 +90,7 @@ const MateriEditorPage = () => {
             setKonten(existing.konten || '');
             setStatus(existing.status || 'Aktif');
             setIndex(existing.index ?? 1);
+            setLatihanSoal(Array.isArray(existing.latihanSoal) ? existing.latihanSoal : []);
           }
         } else if (!location.state?.suggestedIndex) {
           const existingItems = await fetchMateriInBab(mapelId, babId);
@@ -120,8 +124,31 @@ const MateriEditorPage = () => {
       return;
     }
     if (!konten.trim()) {
+      setEditorMode('tulis');
       toast.error('Isi atau konten materi wajib diisi.');
       return;
+    }
+
+    for (let i = 0; i < latihanSoal.length; i += 1) {
+      const soal = latihanSoal[i];
+      if (!String(soal?.question || '').trim()) {
+        setEditorMode('latihan');
+        toast.error(`Pertanyaan pada soal ke-${i + 1} tidak boleh kosong.`);
+        return;
+      }
+      const opts = Array.isArray(soal?.options) ? soal.options : [];
+      const nonEmptyOpts = opts.filter((opt) => String(opt || '').trim());
+      if (opts.length < 2 || nonEmptyOpts.length < opts.length) {
+        setEditorMode('latihan');
+        toast.error(`Semua pilihan jawaban pada soal ke-${i + 1} wajib diisi (minimal 2 opsi).`);
+        return;
+      }
+      const ans = Number(soal?.answer);
+      if (!Number.isInteger(ans) || ans < 0 || ans >= opts.length) {
+        setEditorMode('latihan');
+        toast.error(`Pilih jawaban benar yang valid pada soal ke-${i + 1}.`);
+        return;
+      }
     }
 
     setSaving(true);
@@ -132,6 +159,7 @@ const MateriEditorPage = () => {
           konten,
           status,
           index,
+          latihanSoal,
         });
         toast.success('Materi berhasil diperbarui di Firestore.');
       } else {
@@ -140,6 +168,7 @@ const MateriEditorPage = () => {
           konten,
           status,
           index,
+          latihanSoal,
         });
         toast.success('Materi baru berhasil diupload ke Firestore.');
       }
@@ -196,8 +225,10 @@ const MateriEditorPage = () => {
 
           <div className={styles.field}>
             <div className={styles.editorLabelRow}>
-              <label htmlFor="editor-konten" className={styles.label}>
-                Isi / Konten Materi (Mendukung HTML &amp; KaTeX)
+              <label htmlFor={editorMode === 'tulis' ? 'editor-konten' : undefined} className={styles.label}>
+                {editorMode === 'latihan'
+                  ? 'Latihan Soal (Disimpan di key: latihanSoal)'
+                  : 'Isi / Konten Materi (Mendukung HTML & KaTeX)'}
               </label>
               <div className={styles.editorModeTabs} role="tablist" aria-label="Mode editor konten">
                 <button
@@ -209,6 +240,16 @@ const MateriEditorPage = () => {
                 >
                   <FaCode aria-hidden="true" />
                   <span>Tulis</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={editorMode === 'latihan'}
+                  className={`${styles.editorModeBtn} ${editorMode === 'latihan' ? styles.editorModeBtnActive : ''}`}
+                  onClick={() => setEditorMode('latihan')}
+                >
+                  <FaListCheck aria-hidden="true" />
+                  <span>{latihanSoal.length > 0 ? `Latihan (${latihanSoal.length})` : 'Latihan'}</span>
                 </button>
                 <button
                   type="button"
@@ -311,6 +352,13 @@ const MateriEditorPage = () => {
                   Format KaTeX: <code>$...$</code> atau <code>\(...\)</code> (sebaris), <code>$$...$$</code> atau <code>\[...\]</code> (blok). Panggil media bab dengan mengetik <code>{'{nama_medianya}'}</code>.
                 </p>
               </>
+            ) : editorMode === 'latihan' ? (
+              <LatihanEditorTab
+                latihanSoal={latihanSoal}
+                onChange={setLatihanSoal}
+                mediaList={mediaList}
+                disabled={saving}
+              />
             ) : (
               <div className={styles.previewBox} aria-label="Pratinjau materi HTML dan KaTeX">
                 <RichMathContent

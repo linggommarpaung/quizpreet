@@ -26,14 +26,13 @@ const QuizListPage = () => {
   }, [quizzes, search, subjectFilter]);
 
   const handleToggleStatus = (id) => {
+    const target = quizzes.find((quiz) => quiz.id === id);
+    if (!target) return;
+    const nextStatus = target.status === 'Aktif' ? 'Draft' : 'Aktif';
     setQuizzes((prev) =>
-      prev.map((quiz) => {
-        if (quiz.id !== id) return quiz;
-        const nextStatus = quiz.status === 'Aktif' ? 'Draft' : 'Aktif';
-        toast.success(`Status kuis diubah ke ${nextStatus} (dummy).`);
-        return { ...quiz, status: nextStatus };
-      })
+      prev.map((quiz) => (quiz.id === id ? { ...quiz, status: nextStatus } : quiz))
     );
+    toast.success(`Status kuis diubah ke ${nextStatus} (dummy).`);
   };
 
   const handleDelete = (id, title) => {

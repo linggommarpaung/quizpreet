@@ -61,9 +61,13 @@ const MateriInBabList = ({
                   </span>
                   <div className={styles.subMetaData}>
                     <h4>{item.judul || 'Materi tanpa judul'}</h4>
-                    <p style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                    <p style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                       <FaFileLines aria-hidden="true" style={{ fontSize: '0.72rem' }} />
-                      <span>Klik untuk membaca materi</span>
+                      <span>
+                        {Array.isArray(item.latihanSoal) && item.latihanSoal.length > 0
+                          ? `Materi · ${item.latihanSoal.length} soal latihan`
+                          : 'Klik untuk membaca materi'}
+                      </span>
                     </p>
                   </div>
                   <FaChevronRight className={styles.arrowChevronRight} aria-hidden="true" />

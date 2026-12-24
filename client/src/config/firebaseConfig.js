@@ -6,24 +6,40 @@ import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions"; // <-- 1. Impor getFunctions
 
+const hostingConfig =
+  typeof globalThis !== "undefined" && globalThis.__FIREBASE_HOSTING_CONFIG__
+    ? globalThis.__FIREBASE_HOSTING_CONFIG__
+    : null;
+
+const resolvedApiKey =
+  import.meta.env.VITE_FIREBASE_API_KEY || hostingConfig?.apiKey || "";
+const resolvedAuthDomain =
+  import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || hostingConfig?.authDomain || "";
+const resolvedProjectId =
+  import.meta.env.VITE_FIREBASE_PROJECT_ID || hostingConfig?.projectId || "";
+const resolvedStorageBucket =
+  import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || hostingConfig?.storageBucket || "";
+const resolvedMessagingSenderId =
+  import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || hostingConfig?.messagingSenderId || "";
+const resolvedAppId =
+  import.meta.env.VITE_FIREBASE_APP_ID || hostingConfig?.appId || "";
+
 export const isFirebaseConfigured = Boolean(
-  import.meta.env.VITE_FIREBASE_API_KEY &&
-  import.meta.env.VITE_FIREBASE_PROJECT_ID &&
-  import.meta.env.VITE_FIREBASE_APP_ID
+  resolvedApiKey && resolvedProjectId && resolvedAppId
 );
 
-// Konfigurasi Firebase dari environment variables (fallback placeholder agar aplikasi tetap bisa boot saat belum dikonfigurasi)
+// Konfigurasi Firebase dari environment variables atau auto-config Firebase Hosting (/__/firebase/init.json)
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "demo-api-key",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "demo.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "demo-project",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "demo.appspot.com",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "000000000000",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:000000000000:web:0000000000000000000000"
+  apiKey: resolvedApiKey || "demo-api-key",
+  authDomain: resolvedAuthDomain || "demo.firebaseapp.com",
+  projectId: resolvedProjectId || "demo-project",
+  storageBucket: resolvedStorageBucket || "demo.appspot.com",
+  messagingSenderId: resolvedMessagingSenderId || "000000000000",
+  appId: resolvedAppId || "1:000000000000:web:0000000000000000000000"
 };
 
 if (!isFirebaseConfigured && typeof console !== "undefined") {
-  console.warn("[Quizpreet] Firebase env vars (VITE_FIREBASE_*) belum diisi. Beberapa fitur autentikasi & database memerlukan konfigurasi Firebase.");
+  console.warn("[Quizpreet] Firebase env vars (VITE_FIREBASE_*) belum diisi dan konfigurasi Firebase Hosting (/__/firebase/init.json) tidak tersedia. Beberapa fitur autentikasi & database memerlukan konfigurasi Firebase.");
 }
 
 // Inisialisasi Firebase (cegah app/duplicate-app)

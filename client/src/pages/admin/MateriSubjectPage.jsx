@@ -170,6 +170,11 @@ const MateriSubjectPage = () => {
                       <div className={styles.primaryCell}>
                         <span className={styles.cellMain}>{item.judul}</span>
                         <span className={styles.contentPreview}>{item.konten}</span>
+                        {Array.isArray(item.latihanSoal) && item.latihanSoal.length > 0 && (
+                          <span className={styles.pathMeta}>
+                            {item.latihanSoal.length} soal latihan
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td>

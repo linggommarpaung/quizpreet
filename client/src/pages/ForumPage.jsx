@@ -12,6 +12,7 @@ import SubNavForum from '../components/SubNavForum';
 import ChapterList from '../components/ui/ChapterList';
 import MateriInBabList from '../components/ui/MateriInBabList';
 import HtmlMateriViewer from '../components/ui/HtmlMateriViewer';
+import MateriLatihanPage from '../components/ui/MateriLatihanPage';
 import ChatDashboardSection from '../components/ui/ChatDashboardSection';
 import {
   getDummyGlobalChats,
@@ -52,7 +53,7 @@ const ForumPage = () => {
   const { currentUser } = useAuth();
 
   const [activeTab, setActiveTab] = useState('materi');
-  // 0 = Daftar Mapel, 1 = Daftar Bab, 2 = Daftar Materi di Bab, 3 = Baca Materi HTML
+  // 0 = Daftar Mapel, 1 = Daftar Bab, 2 = Daftar Materi di Bab, 3 = Baca Materi HTML, 4 = Latihan Soal
   const [viewLevel, setViewLevel] = useState(0);
 
   // State Mapel (Level 0)
@@ -265,8 +266,27 @@ const ForumPage = () => {
           mediaList={mediaList}
           onBack={handleBackFromReader}
           onSelectMateri={handleSelectMateri}
+          onStartLatihan={() => setViewLevel(4)}
         />
       )}
+
+      {/* LEVEL 4: HALAMAN LATIHAN SOAL */}
+      {viewLevel === 4 && selectedSubject && selectedBab && selectedMateri && (() => {
+        const currentIdx = materiList.findIndex((item) => item.id === selectedMateri.id);
+        const nextMateri =
+          currentIdx >= 0 && currentIdx < materiList.length - 1 ? materiList[currentIdx + 1] : null;
+        return (
+          <MateriLatihanPage
+            mapelId={selectedSubject.mapelId}
+            bab={selectedBab}
+            materi={selectedMateri}
+            mediaList={mediaList}
+            nextMateri={nextMateri}
+            onBackToMateri={() => setViewLevel(3)}
+            onSelectNextMateri={handleSelectMateri}
+          />
+        );
+      })()}
 
       {/* LEVEL 0: PANEL UTAMA (DAFTAR MAPEL / CHAT GLOBAL) */}
       {viewLevel === 0 && (

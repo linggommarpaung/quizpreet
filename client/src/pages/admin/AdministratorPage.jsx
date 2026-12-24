@@ -27,14 +27,13 @@ const AdministratorPage = () => {
   }, [users, search, roleFilter]);
 
   const handleToggleRole = (id) => {
+    const target = users.find((u) => u.id === id);
+    if (!target) return;
+    const nextRole = target.role === 'admin' ? 'regular' : 'admin';
     setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id !== id) return u;
-        const nextRole = u.role === 'admin' ? 'regular' : 'admin';
-        toast.success(`Role ${u.username} diubah ke ${nextRole} (dummy).`);
-        return { ...u, role: nextRole };
-      })
+      prev.map((u) => (u.id === id ? { ...u, role: nextRole } : u))
     );
+    toast.success(`Role ${target.username} diubah ke ${nextRole} (dummy).`);
   };
 
   const handleDelete = (id, username) => {

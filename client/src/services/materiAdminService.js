@@ -362,8 +362,37 @@ export const fetchSingleMateri = async (mapelId, babId, materiId) => {
   return { id: snap.id, ...snap.data() };
 };
 
+// Normalisasi array latihanSoal agar sesuai skema JSON:
+// [{ id, question, options: string[], answer: int, explanation }]
+export const normalizeLatihanSoal = (rawList) => {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((item) => item && typeof item === 'object' && String(item.question || '').trim())
+    .map((item, idx) => {
+      const options = Array.isArray(item.options)
+        ? item.options.map((opt) => String(opt ?? '').trim())
+        : [];
+      const rawAnswer = Math.floor(Number(item.answer));
+      const safeAnswer =
+        Number.isFinite(rawAnswer) && rawAnswer >= 0
+          ? Math.min(rawAnswer, Math.max(0, options.length - 1))
+          : 0;
+      return {
+        id: String(item.id || `q${idx + 1}`).trim(),
+        question: String(item.question || '').trim(),
+        options,
+        answer: safeAnswer,
+        explanation: String(item.explanation ?? '').trim(),
+      };
+    });
+};
+
 // Tambah materi baru ke `materi/{mapelId}/{babId}/{uidOtomatis}`
-export const createMateri = async (mapelId, babId, { judul, konten, status, index }) => {
+export const createMateri = async (
+  mapelId,
+  babId,
+  { judul, konten, status, index, latihanSoal }
+) => {
   const colRef = collection(db, 'materi', mapelId, babId);
   const payload = {
     createdAt: serverTimestamp(),
@@ -371,13 +400,19 @@ export const createMateri = async (mapelId, babId, { judul, konten, status, inde
     konten: konten.trim(),
     status: status || 'Aktif',
     index: Math.max(0, Math.floor(Number(index) || 0)),
+    latihanSoal: normalizeLatihanSoal(latihanSoal),
   };
   const createdRef = await addDoc(colRef, payload);
   return { id: createdRef.id, ...payload };
 };
 
 // Perbarui dokumen materi yang sudah ada
-export const updateMateri = async (mapelId, babId, materiId, { judul, konten, status, index }) => {
+export const updateMateri = async (
+  mapelId,
+  babId,
+  materiId,
+  { judul, konten, status, index, latihanSoal }
+) => {
   const ref = doc(db, 'materi', mapelId, babId, materiId);
   const payload = {
     judul: judul.trim(),
@@ -385,6 +420,9 @@ export const updateMateri = async (mapelId, babId, materiId, { judul, konten, st
     status: status || 'Aktif',
     index: Math.max(0, Math.floor(Number(index) || 0)),
   };
+  if (latihanSoal !== undefined) {
+    payload.latihanSoal = normalizeLatihanSoal(latihanSoal);
+  }
   await updateDoc(ref, payload);
   return { id: materiId, ...payload };
 };
