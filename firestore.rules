@@ -25,8 +25,9 @@ service cloud.firestore {
       // Izinkan semua pengguna terautentikasi untuk melakukan query (list).
       allow list: if isSignedIn();
 
-      // Pengguna hanya dapat MEMBACA (get) datanya SENDIRI (admin dapat membaca semua).
-      allow get: if isOwner(userId) || isAdmin();
+      // Pengguna terautentikasi dapat membaca (get) profil pengguna lain untuk melihat halaman profil.
+      // Catatan privasi: jangan tampilkan field sensitif seperti email pada tampilan profil pengguna lain.
+      allow get: if isSignedIn();
 
       // Pengguna baru hanya dapat membuat dokumen profil miliknya sendiri tanpa menaikkan role ke admin.
       allow create: if isOwner(userId)

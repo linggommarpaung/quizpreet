@@ -296,6 +296,64 @@
   color: var(--text-color-subtle);
 }
 
+.heroPublicActionRow {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.heroPublicActionRow .heroLikeBtn {
+  margin-left: 0;
+}
+
+.heroFollowActionBtn,
+.heroChatBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--primary-color);
+  background-color: var(--primary-color);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+}
+
+.heroFollowActionBtn:hover:not(:disabled),
+.heroChatBtn:hover:not(:disabled) {
+  background-color: var(--primary-hover-color);
+  border-color: var(--primary-hover-color);
+}
+
+.heroFollowActionBtn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.heroFollowActionMuted {
+  background-color: var(--background-color-light);
+  border-color: var(--border-color);
+  color: var(--text-color);
+}
+
+.heroFollowActionMuted:hover:not(:disabled) {
+  background-color: var(--background-color-light);
+  border-color: var(--text-color-muted);
+  color: var(--text-color);
+}
+
 /* Grid 4 Statistik Utama */
 .statsGrid {
   display: grid;

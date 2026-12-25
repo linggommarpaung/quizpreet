@@ -248,6 +248,14 @@
 
 .rankItem:hover { transform: translateY(-1px); }
 
+.rankItemClickable {
+    cursor: pointer;
+}
+
+.rankItemClickable:hover {
+    border-color: var(--primary-color);
+}
+
 .rankLeftSection {
     display: flex;
     align-items: center;

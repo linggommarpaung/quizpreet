@@ -1,0 +1,323 @@
+/* client/src/components/ui/UserQuickCardModal.module.css */
+/* Gaya popup detail ringkas pengguna & modal konfirmasi unfollow (light & dark mode) */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--modal-overlay-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.card {
+  position: relative;
+  width: 100%;
+  max-width: 320px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  box-shadow: 0 24px 48px -12px rgba(2, 6, 23, 0.38);
+  animation: quickCardPop 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: var(--font-sans);
+}
+
+.banner {
+  height: 62px;
+  background: linear-gradient(135deg, var(--primary-color) 0%, var(--primary-dark-color) 100%);
+}
+
+.closeBtn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background-color: rgba(15, 23, 42, 0.28);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.closeBtn:hover {
+  background-color: rgba(15, 23, 42, 0.48);
+}
+
+.body {
+  padding: 0 18px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.avatarWrap {
+  margin-top: -36px;
+  margin-bottom: 8px;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 3px solid var(--card-bg);
+  background-color: var(--background-color-light);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.avatar {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.avatarFallback {
+  font-size: 4rem;
+  color: var(--text-color-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.name {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 800;
+  color: var(--text-color);
+  line-height: 1.25;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.username {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary-color);
+}
+
+.statusText {
+  margin-top: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-color-muted);
+}
+
+.statsRow {
+  margin-top: 14px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+}
+
+.statItem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.statIcon {
+  font-size: 0.8rem;
+  color: var(--primary-color);
+}
+
+.statItem strong {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-color);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.statItem span {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--text-color-muted);
+}
+
+.actionRow {
+  margin-top: 14px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.actionBtn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 9px 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color);
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.actionBtn svg {
+  font-size: 0.96rem;
+}
+
+.actionBtn:hover:not(:disabled) {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.actionBtn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.actionBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.actionBtnPrimary {
+  background-color: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.actionBtnPrimary:hover:not(:disabled) {
+  background-color: var(--primary-hover-color);
+  border-color: var(--primary-hover-color);
+  color: #ffffff;
+}
+
+.actionBtnMuted {
+  background-color: var(--background-color-light);
+  border-color: var(--border-color);
+  color: var(--text-color-muted);
+}
+
+/* ==================== MODAL KONFIRMASI UNFOLLOW ==================== */
+.confirmOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--modal-overlay-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.confirmCard {
+  width: 100%;
+  max-width: 320px;
+  padding: 20px 18px 18px;
+  text-align: center;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 24px 48px -12px rgba(2, 6, 23, 0.42);
+  font-family: var(--font-sans);
+  animation: quickCardPop 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.confirmIconWrap {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 10px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(239, 68, 68, 0.12);
+  color: var(--danger-color);
+  font-size: 1.15rem;
+}
+
+.confirmTitle {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-color);
+}
+
+.confirmDesc {
+  margin: 0 0 16px;
+  font-size: 0.8rem;
+  line-height: 1.48;
+  color: var(--text-color-muted);
+}
+
+.confirmDesc strong {
+  color: var(--text-color);
+}
+
+.confirmActions {
+  display: flex;
+  gap: 8px;
+}
+
+.confirmCancelBtn,
+.confirmDangerBtn {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: none;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.confirmCancelBtn {
+  background-color: var(--background-color-light);
+  color: var(--text-color);
+}
+
+.confirmDangerBtn {
+  background-color: var(--danger-color);
+  color: #ffffff;
+}
+
+.confirmCancelBtn:disabled,
+.confirmDangerBtn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@keyframes quickCardPop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

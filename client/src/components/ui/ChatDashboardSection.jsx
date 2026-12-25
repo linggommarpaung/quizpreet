@@ -3,6 +3,7 @@
 // List Teman hanya menampilkan pengguna yang saling follow (mutual) menggunakan subkoleksi users/{uid}/followers & following.
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   collection,
   getDocs,
@@ -39,6 +40,7 @@ import {
   addDummyPersonalMessage,
   markDummyPersonalRead,
 } from '../../data/dummyData';
+import UserQuickCardModal, { ConfirmUnfollowModal } from './UserQuickCardModal';
 import styles from './ChatDashboardSection.module.css';
 
 const generatePersonalRoomId = (uid1, uid2) => [uid1, uid2].sort().join('_');
@@ -58,7 +60,10 @@ const ChatDashboardSection = ({
   setInputChat,
   chatEndRef,
   onlineUserIds = [],
+  initialChatUserId = null,
+  onConsumeInitialChatUser,
 }) => {
+  const navigate = useNavigate();
   const { unreadPerUser } = useSocket();
 
   // Tab default: 'teman' (personal chat mutual follow), tab sebelahnya: 'global'
@@ -84,8 +89,10 @@ const ChatDashboardSection = ({
   const [inputPersonalChat, setInputPersonalChat] = useState('');
   const personalChatEndRef = useRef(null);
 
-  // Modal preview foto profil
+  // Modal preview foto profil, kartu detail ringkas & konfirmasi unfollow mutual
   const [previewPhotoUser, setPreviewPhotoUser] = useState(null);
+  const [quickCardUser, setQuickCardUser] = useState(null);
+  const [confirmUnfollowState, setConfirmUnfollowState] = useState(null);
 
   // Ambil daftar pengguna dari Firestore (kecualikan diri sendiri)
   useEffect(() => {
@@ -258,6 +265,26 @@ const ChatDashboardSection = ({
 
   const mutualFriendIds = useMemo(() => Array.from(mutualFriendIdSet), [mutualFriendIdSet]);
 
+  // Buka ruang chat pribadi otomatis bila diarahkan dari halaman Profil atau Leaderboard
+  useEffect(() => {
+    if (!initialChatUserId || loadingUsers || loadingFollows) return;
+    if (mutualFriendIdSet.has(initialChatUserId)) {
+      const target = usersById.get(initialChatUserId);
+      if (target) {
+        setChatSubTab('teman');
+        setActivePersonalRoom(target);
+      }
+    }
+    onConsumeInitialChatUser?.();
+  }, [
+    initialChatUserId,
+    loadingUsers,
+    loadingFollows,
+    mutualFriendIdSet,
+    usersById,
+    onConsumeInitialChatUser,
+  ]);
+
   // Jumlah pengikut yang belum di-follback (untuk badge ikon notifikasi)
   const pendingFollowBackCount = useMemo(
     () => followersList.filter((r) => !followingIdSet.has(r.uid)).length,
@@ -285,15 +312,15 @@ const ChatDashboardSection = ({
     }
   };
 
-  // Unfollow pengguna lain secara atomik di Firestore
-  const handleUnfollowAction = async (e, targetUid, label = 'pengguna', closeRoomAfter = false) => {
-    e?.stopPropagation?.();
+  // Eksekusi unfollow secara atomik di Firestore
+  const executeUnfollow = async (targetUid, label = 'pengguna', closeRoomAfter = false) => {
     if (!currentUser?.uid || !targetUid || targetUid === currentUser.uid) return;
 
     setFollowBusyId(targetUid);
     try {
       await unfollowUser(currentUser.uid, targetUid);
       toast.success(`Berhenti mengikuti ${label}.`);
+      setConfirmUnfollowState(null);
       if (closeRoomAfter) setActivePersonalRoom(null);
     } catch (err) {
       console.error('Gagal berhenti mengikuti pengguna:', err);
@@ -301,6 +328,48 @@ const ChatDashboardSection = ({
     } finally {
       setFollowBusyId(null);
     }
+  };
+
+  // Minta konfirmasi jika sudah saling follow (mutual), langsung unfollow jika belum mutual
+  const requestUnfollowAction = (e, targetUserObj, closeRoomAfter = false) => {
+    e?.stopPropagation?.();
+    const targetUid = targetUserObj?.id || targetUserObj?.uid;
+    if (!currentUser?.uid || !targetUid || targetUid === currentUser.uid) return;
+    const label = targetUserObj?.username || targetUserObj?.name || 'pengguna';
+
+    if (mutualFriendIdSet.has(targetUid)) {
+      setConfirmUnfollowState({ user: targetUserObj, label, closeRoomAfter });
+      return;
+    }
+
+    executeUnfollow(targetUid, label, closeRoomAfter);
+  };
+
+  const handleToggleFollowFromCard = (targetUser) => {
+    if (!targetUser?.id) return;
+    const isFollowing = followingIdSet.has(targetUser.id);
+    const isFollower = followerIdSet.has(targetUser.id);
+    const label = targetUser.username || targetUser.name || 'pengguna';
+    if (isFollowing) {
+      requestUnfollowAction(null, targetUser, false);
+    } else {
+      handleFollowAction(null, targetUser.id, label, isFollower);
+    }
+  };
+
+  const handleViewProfileFromCard = (targetUser) => {
+    if (!targetUser?.id) return;
+    setQuickCardUser(null);
+    navigate(`/profile/${targetUser.id}`, {
+      state: { backTo: '/forum', backTab: 'chat' },
+    });
+  };
+
+  const handleOpenChatFromCard = (targetUser) => {
+    if (!targetUser?.id || !mutualFriendIdSet.has(targetUser.id)) return;
+    setQuickCardUser(null);
+    setChatSubTab('teman');
+    setActivePersonalRoom(targetUser);
   };
 
   const handleSendPersonalChat = (e) => {
@@ -417,23 +486,27 @@ const ChatDashboardSection = ({
     const isFollowing = followingIdSet.has(user.id);
     const label = user.username || user.name || 'Pengguna';
 
+    // Saat sedang mencari atau bukan teman mutual, klik baris/nama menampilkan pop-up detail card;
+    // saat tidak mencari di tab Teman, klik baris langsung masuk ke obrolan pribadi.
+    const opensQuickCard = Boolean(trimmedQuery) || !isMutualFriendRow;
+    const handleRowActivate = () => {
+      if (opensQuickCard) setQuickCardUser(user);
+      else setActivePersonalRoom(user);
+    };
+
     return (
       <div
         key={user.id}
-        className={`${styles.contactRow} ${!isMutualFriendRow ? styles.contactRowStatic : ''}`}
-        role={isMutualFriendRow ? 'button' : undefined}
-        tabIndex={isMutualFriendRow ? 0 : undefined}
-        onClick={isMutualFriendRow ? () => setActivePersonalRoom(user) : undefined}
-        onKeyDown={
-          isMutualFriendRow
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setActivePersonalRoom(user);
-                }
-              }
-            : undefined
-        }
+        className={styles.contactRow}
+        role="button"
+        tabIndex={0}
+        onClick={handleRowActivate}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleRowActivate();
+          }
+        }}
       >
         <div className={styles.avatarWrap}>
           <button
@@ -496,7 +569,7 @@ const ChatDashboardSection = ({
               type="button"
               className={styles.followingBtn}
               disabled={isBusy}
-              onClick={(e) => handleUnfollowAction(e, user.id, label, false)}
+              onClick={(e) => requestUnfollowAction(e, user, false)}
             >
               <span>{isBusy ? '...' : 'Mengikuti'}</span>
             </button>
@@ -605,7 +678,6 @@ const ChatDashboardSection = ({
 
     return followingList.map((row) => {
       const user = resolveUserProfile(row.uid);
-      const label = user.username || user.name || 'Pengguna';
       const isMutual = followerIdSet.has(row.uid);
       const isBusy = followBusyId === row.uid;
 
@@ -634,7 +706,7 @@ const ChatDashboardSection = ({
               type="button"
               className={styles.followingBtn}
               disabled={isBusy}
-              onClick={(e) => handleUnfollowAction(e, row.uid, label, false)}
+              onClick={(e) => requestUnfollowAction(e, user, false)}
             >
               <span>{isBusy ? '...' : 'Batal'}</span>
             </button>
@@ -774,14 +846,7 @@ const ChatDashboardSection = ({
             type="button"
             className={styles.friendToggleBtn}
             disabled={followBusyId === activePersonalRoom.id}
-            onClick={(e) =>
-              handleUnfollowAction(
-                e,
-                activePersonalRoom.id,
-                activePersonalRoom.username || activePersonalRoom.name || 'pengguna',
-                true
-              )
-            }
+            onClick={(e) => requestUnfollowAction(e, activePersonalRoom, true)}
             title="Berhenti mengikuti"
             aria-label="Berhenti mengikuti"
           >
@@ -1019,6 +1084,35 @@ const ChatDashboardSection = ({
           </div>
         )}
       </div>
+
+      {/* Pop-up card detail ringkas pengguna */}
+      <UserQuickCardModal
+        user={quickCardUser}
+        isSelf={Boolean(quickCardUser && quickCardUser.id === currentUser?.uid)}
+        isFollowing={Boolean(quickCardUser && followingIdSet.has(quickCardUser.id))}
+        isFollower={Boolean(quickCardUser && followerIdSet.has(quickCardUser.id))}
+        busy={Boolean(quickCardUser && followBusyId === quickCardUser.id)}
+        onClose={() => setQuickCardUser(null)}
+        onViewProfile={handleViewProfileFromCard}
+        onToggleFollow={handleToggleFollowFromCard}
+        onOpenChat={handleOpenChatFromCard}
+      />
+
+      {/* Modal konfirmasi saat berhenti mengikuti teman yang sudah saling follow */}
+      <ConfirmUnfollowModal
+        isOpen={Boolean(confirmUnfollowState)}
+        targetUser={confirmUnfollowState?.user}
+        busy={Boolean(
+          confirmUnfollowState?.user &&
+            followBusyId === (confirmUnfollowState.user.id || confirmUnfollowState.user.uid)
+        )}
+        onCancel={() => setConfirmUnfollowState(null)}
+        onConfirm={() => {
+          if (!confirmUnfollowState?.user) return;
+          const uid = confirmUnfollowState.user.id || confirmUnfollowState.user.uid;
+          executeUnfollow(uid, confirmUnfollowState.label, confirmUnfollowState.closeRoomAfter);
+        }}
+      />
     </div>
   );
 };

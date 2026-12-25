@@ -4,7 +4,7 @@
 // dan menampilkan isi konten HTML secara aman serta rapi melalui HtmlMateriViewer.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
@@ -50,12 +50,35 @@ const getSubjectIcon = (mapelId) => {
 const ForumPage = () => {
   const outletContext = useOutletContext() || {};
   const { setHideBottomNav } = outletContext;
+  const location = useLocation();
+  const navigate = useNavigate();
   const { onlineUserIds } = useSocket();
   const { currentUser } = useAuth();
 
-  const [activeTab, setActiveTab] = useState('materi');
+  const [activeTab, setActiveTab] = useState(() =>
+    location.state?.openTab === 'chat' ? 'chat' : 'materi'
+  );
+  const [initialChatUserId, setInitialChatUserId] = useState(
+    () => location.state?.openChatUserId || null
+  );
   // 0 = Daftar Mapel, 1 = Daftar Bab, 2 = Daftar Materi di Bab, 3 = Baca Materi HTML, 4 = Latihan Soal
   const [viewLevel, setViewLevel] = useState(0);
+
+  // Sinkronkan state navigasi masuk (mis. kembali dari halaman Profil atau tombol Chat di Leaderboard)
+  useEffect(() => {
+    const incomingTab = location.state?.openTab;
+    const incomingChatUid = location.state?.openChatUserId;
+    if (incomingTab === 'chat') {
+      setActiveTab('chat');
+      setViewLevel(0);
+    }
+    if (incomingChatUid) {
+      setInitialChatUserId(incomingChatUid);
+    }
+    if (incomingTab || incomingChatUid) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, navigate]);
 
   // State Mapel (Level 0)
   const [subjects, setSubjects] = useState([]);
@@ -342,6 +365,8 @@ const ForumPage = () => {
               chatEndRef={chatEndRef}
               handleSendChat={handleSendChat}
               onlineUserIds={onlineUserIds}
+              initialChatUserId={initialChatUserId}
+              onConsumeInitialChatUser={() => setInitialChatUserId(null)}
             />
           )}
         </div>

@@ -2,7 +2,7 @@
 // Halaman profil dengan tampilan view modern (default) + mode edit lewat tombol pensil di kanan atas.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
   collection,
   doc,
@@ -13,6 +13,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
 import { useAuth } from '../contexts/AuthContext';
+import { followUser, unfollowUser } from '../services/followService';
+import { ConfirmUnfollowModal } from '../components/ui/UserQuickCardModal';
 import styles from './ProfilePage.module.css';
 import { toast } from 'react-hot-toast';
 import {
@@ -42,6 +44,8 @@ import {
   FaChevronRight,
   FaUserGroup,
   FaUserCheck,
+  FaUserPlus,
+  FaMessage,
 } from 'react-icons/fa6';
 
 // Data pratinjau progres per mata pelajaran (dipakai jika belum tersimpan di Firestore)
@@ -72,20 +76,30 @@ const ProfilePage = ({ targetUserId = null }) => {
     updateProfilePicture,
   } = useAuth();
   const navigate = useNavigate();
+  const { userId: paramUserId } = useParams();
+  const location = useLocation();
   const fileInputRef = useRef(null);
   const canvasRef = useRef(null);
 
-  const viewedUid = targetUserId || currentUser?.uid || null;
+  const viewedUid = targetUserId || paramUserId || currentUser?.uid || null;
   const isOwnProfile = Boolean(currentUser?.uid && viewedUid === currentUser.uid);
+  const backTo = location.state?.backTo || null;
+  const backTab = location.state?.backTab || null;
 
   // Mode tampilan: false = View Profil (default), true = Edit Profil
   const [isEditMode, setIsEditMode] = useState(false);
 
   // Data live dari Firestore users/{viewedUid}, followers/following & status like
   const [liveDoc, setLiveDoc] = useState(null);
+  const [profileLoadError, setProfileLoadError] = useState(false);
+  const [profileNotFound, setProfileNotFound] = useState(false);
   const [hasLiked, setHasLiked] = useState(false);
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
+  const [isFollowingTarget, setIsFollowingTarget] = useState(false);
+  const [isFollowedByTarget, setIsFollowedByTarget] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [showUnfollowConfirm, setShowUnfollowConfirm] = useState(false);
 
   // State Form Edit Profil
   const [name, setName] = useState('');
@@ -127,22 +141,42 @@ const ProfilePage = ({ targetUserId = null }) => {
   useEffect(() => {
     if (!viewedUid) {
       setLiveDoc(null);
+      setProfileLoadError(false);
+      setProfileNotFound(false);
       return undefined;
     }
 
+    setProfileLoadError(false);
+    setProfileNotFound(false);
     const userRef = doc(db, 'users', viewedUid);
     const unsubscribe = onSnapshot(
       userRef,
       (snap) => {
         if (snap.exists()) {
           setLiveDoc({ uid: snap.id, ...snap.data() });
+          setProfileNotFound(false);
+        } else {
+          setLiveDoc(null);
+          setProfileNotFound(true);
         }
       },
       (err) => {
-        console.error('Gagal menyinkronkan profil dari Firestore:', err);
+        if (err?.code === 'permission-denied') {
+          console.warn('Akses profil pengguna ditolak. Deploy ulang firestore.rules terbaru.');
+          setProfileLoadError(true);
+        } else {
+          console.error('Gagal menyinkronkan profil dari Firestore:', err);
+          setProfileLoadError(true);
+        }
       }
     );
     return () => unsubscribe();
+  }, [viewedUid]);
+
+  // Reset mode edit saat berpindah profil
+  useEffect(() => {
+    setIsEditMode(false);
+    setShowUnfollowConfirm(false);
   }, [viewedUid]);
 
   // Sinkronisasi status like pengguna login terhadap profil orang lain
@@ -165,9 +199,9 @@ const ProfilePage = ({ targetUserId = null }) => {
     return () => unsubscribe();
   }, [currentUser?.uid, viewedUid, isOwnProfile]);
 
-  // Sinkronisasi jumlah Pengikut dan Mengikuti langsung dari subkoleksi Firestore
+  // Sinkronisasi jumlah Pengikut & Mengikuti (hanya pada profil sendiri demi menjaga privasi daftar pengikut pengguna lain)
   useEffect(() => {
-    if (!viewedUid) {
+    if (!viewedUid || !isOwnProfile) {
       setFollowersCount(0);
       setFollowingCount(0);
       return undefined;
@@ -210,7 +244,35 @@ const ProfilePage = ({ targetUserId = null }) => {
       unsubFollowers();
       unsubFollowing();
     };
-  }, [viewedUid]);
+  }, [viewedUid, isOwnProfile]);
+
+  // Sinkronisasi status relasi follow milik pengguna saat ini terhadap profil orang lain
+  useEffect(() => {
+    if (!currentUser?.uid || !viewedUid || isOwnProfile) {
+      setIsFollowingTarget(false);
+      setIsFollowedByTarget(false);
+      return undefined;
+    }
+
+    const myFollowingRef = doc(db, 'users', currentUser.uid, 'following', viewedUid);
+    const myFollowerRef = doc(db, 'users', currentUser.uid, 'followers', viewedUid);
+
+    const unsubFollowing = onSnapshot(
+      myFollowingRef,
+      (snap) => setIsFollowingTarget(snap.exists()),
+      () => setIsFollowingTarget(false)
+    );
+    const unsubFollower = onSnapshot(
+      myFollowerRef,
+      (snap) => setIsFollowedByTarget(snap.exists()),
+      () => setIsFollowedByTarget(false)
+    );
+
+    return () => {
+      unsubFollowing();
+      unsubFollower();
+    };
+  }, [currentUser?.uid, viewedUid, isOwnProfile]);
 
   const profileData = liveDoc
     ? (isOwnProfile ? { ...currentUser, ...liveDoc } : liveDoc)
@@ -494,6 +556,69 @@ const ProfilePage = ({ targetUserId = null }) => {
     }
   };
 
+  const isMutualFriend = Boolean(!isOwnProfile && isFollowingTarget && isFollowedByTarget);
+
+  const handleBackNavigation = () => {
+    if (isEditMode) {
+      setIsEditMode(false);
+      return;
+    }
+    if (backTo) {
+      navigate(backTo, backTab ? { state: { openTab: backTab } } : undefined);
+      return;
+    }
+    navigate(-1);
+  };
+
+  const executeUnfollow = async () => {
+    if (!currentUser?.uid || !viewedUid || isOwnProfile || followBusy) return;
+    setFollowBusy(true);
+    try {
+      await unfollowUser(currentUser.uid, viewedUid);
+      toast.success(`Berhenti mengikuti @${displayUsername}.`);
+      setShowUnfollowConfirm(false);
+    } catch (err) {
+      console.error('Gagal berhenti mengikuti:', err);
+      toast.error('Gagal berhenti mengikuti pengguna.');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const handleFollowToggle = async () => {
+    if (!currentUser?.uid || !viewedUid || isOwnProfile || followBusy) return;
+    if (isFollowingTarget) {
+      if (isMutualFriend) {
+        setShowUnfollowConfirm(true);
+        return;
+      }
+      await executeUnfollow();
+      return;
+    }
+
+    setFollowBusy(true);
+    try {
+      await followUser(currentUser.uid, viewedUid);
+      toast.success(
+        isFollowedByTarget
+          ? `Berhasil follback @${displayUsername}! Sekarang kalian berteman.`
+          : `Berhasil mengikuti @${displayUsername}.`
+      );
+    } catch (err) {
+      console.error('Gagal mengikuti pengguna:', err);
+      toast.error('Gagal mengikuti pengguna. Pastikan aturan Firestore terbaru sudah di-deploy.');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  const handleOpenPrivateChat = () => {
+    if (!isMutualFriend || !viewedUid) return;
+    navigate('/forum', {
+      state: { openTab: 'chat', openChatUserId: viewedUid },
+    });
+  };
+
   // Field bio (fallback rapi bila belum ada di Firestore)
   const hasRealBio = Boolean(profileData?.bio);
   const bioText =
@@ -572,12 +697,13 @@ const ProfilePage = ({ targetUserId = null }) => {
         {/* --- HEADER ATAS (Sticky) --- */}
         <header className={styles.profileHeader}>
           <div className={styles.headerSideLeft}>
-            {isEditMode ? (
+            {isEditMode || !isOwnProfile || backTo ? (
               <button
                 type="button"
                 className={styles.headerIconBtn}
-                onClick={() => setIsEditMode(false)}
-                aria-label="Kembali ke tampilan profil"
+                onClick={handleBackNavigation}
+                aria-label="Kembali ke halaman sebelumnya"
+                title="Kembali"
               >
                 <FaArrowLeft aria-hidden="true" />
               </button>
@@ -596,7 +722,7 @@ const ProfilePage = ({ targetUserId = null }) => {
 
           <div className={styles.headerCenter}>
             <h1 className={styles.headerTitle}>
-              {isEditMode ? 'Edit Profil' : 'Profil'}
+              {isEditMode ? 'Edit Profil' : isOwnProfile ? 'Profil' : `@${displayUsername}`}
             </h1>
           </div>
 
@@ -615,7 +741,18 @@ const ProfilePage = ({ targetUserId = null }) => {
           </div>
         </header>
 
-        {!isEditMode ? (
+        {!isOwnProfile && (profileLoadError || profileNotFound) ? (
+          <div className={styles.sectionCard} style={{ textAlign: 'center', padding: '32px 20px' }}>
+            <h3 className={styles.sectionTitle} style={{ marginBottom: '8px' }}>
+              {profileNotFound ? 'Profil Tidak Ditemukan' : 'Gagal Memuat Profil'}
+            </h3>
+            <p className={styles.heroBio}>
+              {profileNotFound
+                ? 'Akun pengguna ini mungkin sudah tidak tersedia.'
+                : 'Deploy ulang aturan Firestore terbaru agar profil pengguna lain dapat ditampilkan dengan aman.'}
+            </p>
+          </div>
+        ) : !isEditMode ? (
           /* ================= MODE VIEW PROFIL ================= */
           <div className={styles.viewContentStack}>
             {/* Hero Identity Card */}
@@ -639,59 +776,101 @@ const ProfilePage = ({ targetUserId = null }) => {
                 <p className={styles.heroUsername}>@{displayUsername}</p>
                 <p className={styles.heroBio}>
                   {bioText}
-                  {!hasRealBio && <span className={styles.previewTag}>Contoh</span>}
+                  {!hasRealBio && isOwnProfile && (
+                    <span className={styles.previewTag}>Contoh</span>
+                  )}
                 </p>
 
-                {/* Baris Pengikut, Mengikuti (berjejer + ikon + label di bawah angka), dan Like di paling kanan */}
-                <div className={styles.heroSocialRow}>
-                  <div className={styles.heroFollowGroup}>
-                    <div className={styles.heroFollowItem}>
-                      <span className={styles.heroFollowNum}>
-                        <FaUserGroup className={styles.heroFollowIcon} aria-hidden="true" />
-                        <strong>{followersCount.toLocaleString('id-ID')}</strong>
-                      </span>
-                      <span className={styles.heroFollowLabel}>Pengikut</span>
+                {/* Baris aksi sosial: pada profil sendiri tampil Pengikut/Mengikuti + Like (abu-abu);
+                    pada profil orang lain tampil aksi Follow/Follback/Chat (mutual) + Like */}
+                {isOwnProfile ? (
+                  <div className={styles.heroSocialRow}>
+                    <div className={styles.heroFollowGroup}>
+                      <div className={styles.heroFollowItem}>
+                        <span className={styles.heroFollowNum}>
+                          <FaUserGroup className={styles.heroFollowIcon} aria-hidden="true" />
+                          <strong>{followersCount.toLocaleString('id-ID')}</strong>
+                        </span>
+                        <span className={styles.heroFollowLabel}>Pengikut</span>
+                      </div>
+
+                      <div className={styles.heroFollowDivider} aria-hidden="true" />
+
+                      <div className={styles.heroFollowItem}>
+                        <span className={styles.heroFollowNum}>
+                          <FaUserCheck className={styles.heroFollowIcon} aria-hidden="true" />
+                          <strong>{followingCount.toLocaleString('id-ID')}</strong>
+                        </span>
+                        <span className={styles.heroFollowLabel}>Mengikuti</span>
+                      </div>
                     </div>
 
-                    <div className={styles.heroFollowDivider} aria-hidden="true" />
-
-                    <div className={styles.heroFollowItem}>
-                      <span className={styles.heroFollowNum}>
-                        <FaUserCheck className={styles.heroFollowIcon} aria-hidden="true" />
-                        <strong>{followingCount.toLocaleString('id-ID')}</strong>
-                      </span>
-                      <span className={styles.heroFollowLabel}>Mengikuti</span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`${styles.heroLikeBtn} ${
-                      isOwnProfile
-                        ? styles.heroLikeBtnDisabled
-                        : hasLiked
-                          ? styles.likeActionActive
-                          : ''
-                    }`}
-                    onClick={handleToggleLike}
-                    disabled={isOwnProfile || likeBusy}
-                    aria-pressed={isOwnProfile ? undefined : hasLiked}
-                    title={
-                      isOwnProfile
-                        ? 'Tidak dapat menyukai profil sendiri'
-                        : hasLiked
-                          ? 'Batal suka profil ini'
-                          : 'Sukai profil ini'
-                    }
-                  >
-                    {!isOwnProfile && hasLiked ? (
-                      <FaHeart aria-hidden="true" />
-                    ) : (
+                    <button
+                      type="button"
+                      className={`${styles.heroLikeBtn} ${styles.heroLikeBtnDisabled}`}
+                      disabled
+                      title="Tidak dapat menyukai profil sendiri"
+                    >
                       <FaRegHeart aria-hidden="true" />
+                      <span>Like</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className={styles.heroPublicActionRow}>
+                    <button
+                      type="button"
+                      className={`${styles.heroFollowActionBtn} ${
+                        isFollowingTarget ? styles.heroFollowActionMuted : ''
+                      }`}
+                      onClick={handleFollowToggle}
+                      disabled={followBusy}
+                    >
+                      {isFollowingTarget ? (
+                        <FaUserCheck aria-hidden="true" />
+                      ) : (
+                        <FaUserPlus aria-hidden="true" />
+                      )}
+                      <span>
+                        {followBusy
+                          ? '...'
+                          : isFollowingTarget
+                            ? 'Mengikuti'
+                            : isFollowedByTarget
+                              ? 'Follback'
+                              : 'Ikuti'}
+                      </span>
+                    </button>
+
+                    {isMutualFriend && (
+                      <button
+                        type="button"
+                        className={styles.heroChatBtn}
+                        onClick={handleOpenPrivateChat}
+                      >
+                        <FaMessage aria-hidden="true" />
+                        <span>Chat</span>
+                      </button>
                     )}
-                    <span>{!isOwnProfile && hasLiked ? 'Disukai' : 'Like'}</span>
-                  </button>
-                </div>
+
+                    <button
+                      type="button"
+                      className={`${styles.heroLikeBtn} ${
+                        hasLiked ? styles.likeActionActive : ''
+                      }`}
+                      onClick={handleToggleLike}
+                      disabled={likeBusy}
+                      aria-pressed={hasLiked}
+                      title={hasLiked ? 'Batal suka profil ini' : 'Sukai profil ini'}
+                    >
+                      {hasLiked ? (
+                        <FaHeart aria-hidden="true" />
+                      ) : (
+                        <FaRegHeart aria-hidden="true" />
+                      )}
+                      <span>{hasLiked ? 'Disukai' : 'Like'}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1089,6 +1268,15 @@ const ProfilePage = ({ targetUserId = null }) => {
           </div>
         </div>
       )}
+
+      {/* Konfirmasi unfollow ketika sudah saling follow */}
+      <ConfirmUnfollowModal
+        isOpen={showUnfollowConfirm}
+        targetUser={{ username: displayUsername, name: displayName }}
+        busy={followBusy}
+        onCancel={() => setShowUnfollowConfirm(false)}
+        onConfirm={executeUnfollow}
+      />
     </>
   );
 };

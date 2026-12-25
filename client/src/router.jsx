@@ -110,6 +110,7 @@ export const router = createBrowserRouter([
           { path: 'leaderboard', element: <LeaderboardPage /> },
           { path: 'quiz', element: <QuizPage /> },
           { path: 'profile', element: <ProfilePage /> },
+          { path: 'profile/:userId', element: <ProfilePage /> },
           { path: 'contest/1v1', element: <QuizLobby /> },
           { path: 'contest/1v1/lobby/:lobbyId', element: <QuizLobby /> },
           { path: 'contest/group', element: <LobbyGroupPage /> },
