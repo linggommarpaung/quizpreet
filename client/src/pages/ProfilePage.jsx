@@ -1,19 +1,93 @@
 // client/src/pages/ProfilePage.jsx
+// Halaman profil dengan tampilan view modern (default) + mode edit lewat tombol pensil di kanan atas.
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  writeBatch,
+  increment,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../config/firebaseConfig';
 import { useAuth } from '../contexts/AuthContext';
 import styles from './ProfilePage.module.css';
 import { toast } from 'react-hot-toast';
-import { FaPencil, FaShieldHalved, FaRotate, FaArrowsLeftRight, FaCheck, FaXmark, FaTrashCan } from 'react-icons/fa6';
+import {
+  FaPencil,
+  FaArrowLeft,
+  FaShieldHalved,
+  FaRotate,
+  FaArrowsLeftRight,
+  FaCheck,
+  FaXmark,
+  FaTrashCan,
+  FaTrophy,
+  FaFire,
+  FaLayerGroup,
+  FaHeart,
+  FaRegHeart,
+  FaAward,
+  FaStar,
+  FaMedal,
+  FaBookOpen,
+  FaCircleQuestion,
+  FaCalculator,
+  FaFlask,
+  FaEarthAsia,
+  FaLanguage,
+  FaBook,
+  FaChevronRight,
+  FaUserGroup,
+  FaUserCheck,
+} from 'react-icons/fa6';
 
-const ProfilePage = () => {
-  const { currentUser, authProviders = [], updateUserProfile, sendPasswordReset, deleteAccount, updateProfilePicture } = useAuth();
-  const navigate = useNavigate(); 
+// Data pratinjau progres per mata pelajaran (dipakai jika belum tersimpan di Firestore)
+const DEFAULT_SUBJECT_PROGRESS = [
+  { id: 'mtk', name: 'Matematika', materiDone: 14, materiTotal: 16, quizDone: 8, quizTotal: 10 },
+  { id: 'ipa', name: 'Sains (IPA)', materiDone: 10, materiTotal: 14, quizDone: 6, quizTotal: 10 },
+  { id: 'bing', name: 'Bahasa Inggris', materiDone: 8, materiTotal: 12, quizDone: 5, quizTotal: 8 },
+  { id: 'ips', name: 'IPS', materiDone: 5, materiTotal: 12, quizDone: 3, quizTotal: 8 },
+  { id: 'indonesia', name: 'Bahasa Indonesia', materiDone: 4, materiTotal: 10, quizDone: 2, quizTotal: 8 },
+];
+
+const getSubjectIcon = (id) => {
+  const key = String(id || '').toLowerCase();
+  if (key === 'mtk') return FaCalculator;
+  if (key === 'ipa') return FaFlask;
+  if (key === 'ips') return FaEarthAsia;
+  if (key === 'bing' || key === 'en') return FaLanguage;
+  return FaBook;
+};
+
+const ProfilePage = ({ targetUserId = null }) => {
+  const {
+    currentUser,
+    authProviders = [],
+    updateUserProfile,
+    sendPasswordReset,
+    deleteAccount,
+    updateProfilePicture,
+  } = useAuth();
+  const navigate = useNavigate();
   const fileInputRef = useRef(null);
   const canvasRef = useRef(null);
 
-  // State Profil Data
+  const viewedUid = targetUserId || currentUser?.uid || null;
+  const isOwnProfile = Boolean(currentUser?.uid && viewedUid === currentUser.uid);
+
+  // Mode tampilan: false = View Profil (default), true = Edit Profil
+  const [isEditMode, setIsEditMode] = useState(false);
+
+  // Data live dari Firestore users/{viewedUid}, followers/following & status like
+  const [liveDoc, setLiveDoc] = useState(null);
+  const [hasLiked, setHasLiked] = useState(false);
+  const [followersCount, setFollowersCount] = useState(0);
+  const [followingCount, setFollowingCount] = useState(0);
+
+  // State Form Edit Profil
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
@@ -24,35 +98,133 @@ const ProfilePage = () => {
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [isMirrored, setIsMirrored] = useState(false);
-  
+
   // Posisi Geser Gambar (Offset internal viewport)
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
-  
+
   // State khusus kalkulasi cubitan 2 jari di HP (Pinch Zoom)
   const [initialTouchDistance, setInitialTouchDistance] = useState(null);
   const [initialZoom, setInitialZoom] = useState(1);
 
-  // Dimensi dasar kotak pembatas pemotong di layar HP
-  const VIEWPORT_SIZE = 220; 
+  const VIEWPORT_SIZE = 220;
 
-  // State Keamanan
+  // State Keamanan, Like & Modal Pelajaran
   const [uploading, setUploading] = useState(false);
+  const [likeBusy, setLikeBusy] = useState(false);
+  const [showSubjectsModal, setShowSubjectsModal] = useState(false);
   const [resettingPassword, setResettingPassword] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [confirmationEmail, setConfirmationEmail] = useState('');
   const [confirmationPassword, setConfirmationPassword] = useState('');
   const requiresPasswordForDelete = authProviders.includes('password');
-  const isGoogleOnlyForDelete = !requiresPasswordForDelete && authProviders.includes('google.com');
+  const isGoogleOnlyForDelete =
+    !requiresPasswordForDelete && authProviders.includes('google.com');
+
+  // Sinkronisasi data profil langsung dari Firestore
+  useEffect(() => {
+    if (!viewedUid) {
+      setLiveDoc(null);
+      return undefined;
+    }
+
+    const userRef = doc(db, 'users', viewedUid);
+    const unsubscribe = onSnapshot(
+      userRef,
+      (snap) => {
+        if (snap.exists()) {
+          setLiveDoc({ uid: snap.id, ...snap.data() });
+        }
+      },
+      (err) => {
+        console.error('Gagal menyinkronkan profil dari Firestore:', err);
+      }
+    );
+    return () => unsubscribe();
+  }, [viewedUid]);
+
+  // Sinkronisasi status like pengguna login terhadap profil orang lain
+  useEffect(() => {
+    if (!currentUser?.uid || !viewedUid || isOwnProfile) {
+      setHasLiked(false);
+      return undefined;
+    }
+
+    const receiptRef = doc(db, 'users', viewedUid, 'likedBy', currentUser.uid);
+    const unsubscribe = onSnapshot(
+      receiptRef,
+      (snap) => {
+        setHasLiked(snap.exists());
+      },
+      () => {
+        setHasLiked(false);
+      }
+    );
+    return () => unsubscribe();
+  }, [currentUser?.uid, viewedUid, isOwnProfile]);
+
+  // Sinkronisasi jumlah Pengikut dan Mengikuti langsung dari subkoleksi Firestore
+  useEffect(() => {
+    if (!viewedUid) {
+      setFollowersCount(0);
+      setFollowingCount(0);
+      return undefined;
+    }
+
+    const followersRef = collection(db, 'users', viewedUid, 'followers');
+    const followingRef = collection(db, 'users', viewedUid, 'following');
+
+    const unsubFollowers = onSnapshot(
+      followersRef,
+      (snap) => {
+        setFollowersCount(snap.size);
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          console.warn('Akses subkoleksi pengikut belum diizinkan. Deploy ulang firestore.rules untuk mengaktifkan sinkronisasi.');
+        } else {
+          console.error('Gagal menyinkronkan pengikut dari Firestore:', err);
+        }
+        setFollowersCount(0);
+      }
+    );
+
+    const unsubFollowing = onSnapshot(
+      followingRef,
+      (snap) => {
+        setFollowingCount(snap.size);
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          console.warn('Akses subkoleksi mengikuti belum diizinkan. Deploy ulang firestore.rules untuk mengaktifkan sinkronisasi.');
+        } else {
+          console.error('Gagal menyinkronkan mengikuti dari Firestore:', err);
+        }
+        setFollowingCount(0);
+      }
+    );
+
+    return () => {
+      unsubFollowers();
+      unsubFollowing();
+    };
+  }, [viewedUid]);
+
+  const profileData = liveDoc
+    ? (isOwnProfile ? { ...currentUser, ...liveDoc } : liveDoc)
+    : (isOwnProfile ? currentUser || {} : {});
 
   useEffect(() => {
-    if (currentUser) {
-      setName(currentUser.name || currentUser.displayName || '');
-      setUsername(currentUser.username || (currentUser.email ? currentUser.email.split('@')[0] : ''));
+    if (profileData?.uid) {
+      setName(profileData.name || profileData.displayName || '');
+      setUsername(
+        profileData.username ||
+          (profileData.email ? profileData.email.split('@')[0] : '')
+      );
     }
-  }, [currentUser]);
+  }, [profileData?.uid, profileData?.name, profileData?.displayName, profileData?.username, profileData?.email]);
 
   // Handler memuat file gambar dari HP
   const handleFileChange = (e) => {
@@ -72,18 +244,15 @@ const ProfilePage = () => {
         setRotation(0);
         setIsMirrored(false);
 
-        // FIX PORTRAIT / LANDSPACE: Hitung dimensi skala agar gambar auto-fill memenuhi kotak tanpa sisa ruang kosong
         const scaleX = VIEWPORT_SIZE / img.width;
         const scaleY = VIEWPORT_SIZE / img.height;
-        // Ambil skala terbesar (Math.max) supaya gambar langsung nge-zoom pas menutup seluruh area viewport
         const baseScale = Math.max(scaleX, scaleY);
-        
+
         setZoom(baseScale);
 
-        // Posisikan gambar tepat di tengah-tengah kotak pembatas persegi
         const startX = (VIEWPORT_SIZE - img.width * baseScale) / 2;
         const startY = (VIEWPORT_SIZE - img.height * baseScale) / 2;
-        
+
         setOffset({ x: startX, y: startY });
         setEditorMode(true);
       };
@@ -92,7 +261,6 @@ const ProfilePage = () => {
     reader.readAsDataURL(file);
   };
 
-  // Fungsi kalkulasi jarak cubitan dua jari di layar HP
   const getDistance = (touches) => {
     return Math.hypot(
       touches[0].clientX - touches[1].clientX,
@@ -100,11 +268,13 @@ const ProfilePage = () => {
     );
   };
 
-  // HANDLER ACCESSIBILITY UNTUK DEVICE LAYAR SENTUH HP
   const handleTouchStart = (e) => {
     if (e.touches.length === 1) {
       setIsDragging(true);
-      setDragStart({ x: e.touches[0].clientX - offset.x, y: e.touches[0].clientY - offset.y });
+      setDragStart({
+        x: e.touches[0].clientX - offset.x,
+        y: e.touches[0].clientY - offset.y,
+      });
       setInitialTouchDistance(null);
     } else if (e.touches.length === 2) {
       setIsDragging(false);
@@ -116,17 +286,22 @@ const ProfilePage = () => {
 
   const handleTouchMove = (e) => {
     if (e.touches.length === 1 && isDragging) {
-      setOffset({ x: e.touches[0].clientX - dragStart.x, y: e.touches[0].clientY - dragStart.y });
+      setOffset({
+        x: e.touches[0].clientX - dragStart.x,
+        y: e.touches[0].clientY - dragStart.y,
+      });
     } else if (e.touches.length === 2 && initialTouchDistance) {
       const currentDist = getDistance(e.touches);
       const factor = currentDist / initialTouchDistance;
-      
-      // Hitung batas minimum skala awal agar user tidak bisa memperkecil melewati batas ruang kosong kotak
+
       const scaleX = VIEWPORT_SIZE / sourceImage.width;
       const scaleY = VIEWPORT_SIZE / sourceImage.height;
       const minAllowedZoom = Math.max(scaleX, scaleY);
 
-      const newZoom = Math.max(minAllowedZoom, Math.min(minAllowedZoom * 4, initialZoom * factor));
+      const newZoom = Math.max(
+        minAllowedZoom,
+        Math.min(minAllowedZoom * 4, initialZoom * factor)
+      );
       setZoom(newZoom);
     }
   };
@@ -136,7 +311,6 @@ const ProfilePage = () => {
     setInitialTouchDistance(null);
   };
 
-  // DUKUNGAN INTERAKSI MOUSE (PC / DEVELOPMENT LAPTOP)
   const handleMouseDown = (e) => {
     setIsDragging(true);
     setDragStart({ x: e.clientX - offset.x, y: e.clientY - offset.y });
@@ -147,7 +321,6 @@ const ProfilePage = () => {
     setOffset({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
   };
 
-  // FIX PERHITUNGAN MATEMATIKA CROP: Presisi 100% Untuk Gambar Portrait Maupun Landscape!
   const handleSaveCrop = async () => {
     if (!sourceImage) return;
     setUploading(true);
@@ -156,35 +329,25 @@ const ProfilePage = () => {
     try {
       const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d');
-      
+
       const outputSize = 400;
       canvas.width = outputSize;
       canvas.height = outputSize;
       ctx.clearRect(0, 0, outputSize, outputSize);
 
-      // Skala konversi dari koordinat CSS layar HP ke koordinat pixel Canvas asli
       const renderRatio = outputSize / VIEWPORT_SIZE;
 
       ctx.save();
-      
-      // 1. Pindahkan poros render ke pusat Canvas
       ctx.translate(outputSize / 2, outputSize / 2);
-      
-      // 2. Jalankan rotasi gambar
       ctx.rotate((rotation * Math.PI) / 180);
-      
-      // 3. Jalankan efek pembalikan cermin (mirror)
       ctx.scale(isMirrored ? -1 : 1, 1);
 
-      // 4. Kalkulasi ukuran dimensi gambar sesungguhnya pada skala zoom saat ini
       const drawWidth = sourceImage.width * zoom * renderRatio;
       const drawHeight = sourceImage.height * zoom * renderRatio;
 
-      // 5. Transformasi translasi koordinat pergeseran jari tangan
       const drawX = (offset.x - VIEWPORT_SIZE / 2) * renderRatio + drawWidth / 2;
       const drawY = (offset.y - VIEWPORT_SIZE / 2) * renderRatio + drawHeight / 2;
 
-      // 6. Gambar objek asli ke canvas secara presisi tanpa offset meleset
       ctx.drawImage(
         sourceImage,
         -drawWidth / 2 + drawX,
@@ -195,19 +358,23 @@ const ProfilePage = () => {
 
       ctx.restore();
 
-      // Ekspor hasil akhir pemotongan ke format blob Firebase Storage
-      canvas.toBlob(async (blob) => {
-        if (!blob) {
-          toast.error('Gagal mengekspor gambar.');
+      canvas.toBlob(
+        async (blob) => {
+          if (!blob) {
+            toast.error('Gagal mengekspor gambar.');
+            setUploading(false);
+            return;
+          }
+          const croppedFile = new File([blob], 'avatar_fixed_crop.jpg', {
+            type: 'image/jpeg',
+          });
+          await updateProfilePicture(croppedFile);
+          toast.success('Foto profil berhasil diperbarui!');
           setUploading(false);
-          return;
-        }
-        const croppedFile = new File([blob], 'avatar_fixed_crop.jpg', { type: 'image/jpeg' });
-        await updateProfilePicture(croppedFile);
-        toast.success('Foto profil persegi berhasil diperbarui secara presisi!');
-        setUploading(false);
-      }, 'image/jpeg', 0.95);
-
+        },
+        'image/jpeg',
+        0.95
+      );
     } catch (error) {
       console.error(error);
       toast.error('Gagal memperbarui foto profil.');
@@ -218,7 +385,10 @@ const ProfilePage = () => {
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
     const cleanName = name.trim();
-    const cleanUsername = username.trim().toLowerCase().replace(/[^a-z0-9._]/g, '');
+    const cleanUsername = username
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._]/g, '');
     if (!cleanName) {
       toast.error('Nama lengkap tidak boleh kosong.');
       return;
@@ -232,6 +402,7 @@ const ProfilePage = () => {
       await updateUserProfile({ name: cleanName, username: cleanUsername });
       setUsername(cleanUsername);
       toast.success('Data profil berhasil diperbarui!');
+      setIsEditMode(false);
     } catch {
       toast.error('Gagal memperbarui data profil.');
     } finally {
@@ -276,108 +447,467 @@ const ProfilePage = () => {
       setShowDeleteModal(false);
       setConfirmationPassword('');
     } catch {
-      // Error sudah ditangani dan ditampilkan oleh AuthContext; biarkan modal terbuka agar pengguna bisa memperbaiki input
+      // Error sudah ditangani dan ditampilkan oleh AuthContext
     } finally {
       setDeletingAccount(false);
     }
   };
 
-  const userLabel = currentUser?.username || currentUser?.name || 'U';
-  const userInitial = userLabel.charAt(0).toUpperCase();
-  const isAdmin = currentUser?.role === 'admin';
+  // Nilai live dari Firestore (fallback rapi jika field belum tersedia)
+  const displayName = profileData?.name || profileData?.displayName || 'Siswa QuizPride';
+  const displayUsername =
+    profileData?.username ||
+    (profileData?.email ? profileData.email.split('@')[0] : 'pelajar');
+  const userInitial = displayName.charAt(0).toUpperCase() || 'U';
+  const isAdmin = profileData?.role === 'admin';
+  const liveScore = Number(profileData?.score ?? 0);
+  const liveStreak = Number(profileData?.streak ?? 0);
+  const liveLevel = Number(profileData?.level ?? 1);
+  const rawLikes = profileData?.likes;
+  const likesCount =
+    typeof rawLikes === 'number' && Number.isFinite(rawLikes)
+      ? Math.max(0, Math.floor(rawLikes))
+      : 0;
+
+  const handleToggleLike = async () => {
+    if (!currentUser?.uid || !viewedUid || isOwnProfile || likeBusy) return;
+    setLikeBusy(true);
+    try {
+      const targetRef = doc(db, 'users', viewedUid);
+      const receiptRef = doc(db, 'users', viewedUid, 'likedBy', currentUser.uid);
+      const batch = writeBatch(db);
+
+      if (hasLiked) {
+        batch.delete(receiptRef);
+        batch.update(targetRef, { likes: increment(-1) });
+      } else {
+        batch.set(receiptRef, { createdAt: serverTimestamp() });
+        batch.update(targetRef, { likes: increment(1) });
+      }
+
+      await batch.commit();
+    } catch (err) {
+      console.error('Gagal memperbarui like profil:', err);
+      toast.error('Gagal memperbarui like profil.');
+    } finally {
+      setLikeBusy(false);
+    }
+  };
+
+  // Field bio (fallback rapi bila belum ada di Firestore)
+  const hasRealBio = Boolean(profileData?.bio);
+  const bioText =
+    profileData?.bio || 'Semangat belajar dan raih skor terbaik setiap hari di QuizPride.';
+
+  // Progres per mata pelajaran (pakai data Firestore jika tersedia, jika belum pakai contoh)
+  const rawSubjects =
+    Array.isArray(profileData?.subjectProgress) && profileData.subjectProgress.length > 0
+      ? profileData.subjectProgress
+      : DEFAULT_SUBJECT_PROGRESS;
+
+  const subjectStats = rawSubjects
+    .map((item) => {
+      const materiDone = Number(item.materiDone ?? 0);
+      const materiTotal = Math.max(1, Number(item.materiTotal ?? 1));
+      const quizDone = Number(item.quizDone ?? 0);
+      const quizTotal = Math.max(1, Number(item.quizTotal ?? 1));
+      const totalDone = materiDone + quizDone;
+      const totalAll = materiTotal + quizTotal;
+      const percent = Math.min(100, Math.round((totalDone / totalAll) * 100));
+      return {
+        ...item,
+        materiDone,
+        materiTotal,
+        quizDone,
+        quizTotal,
+        totalDone,
+        totalAll,
+        percent,
+      };
+    })
+    .sort((a, b) => b.percent - a.percent || b.totalDone - a.totalDone);
+
+  const topSubject = subjectStats[0] || DEFAULT_SUBJECT_PROGRESS[0];
+  const TopSubjectIcon = getSubjectIcon(topSubject.id);
+  const totalMateriDone = subjectStats.reduce((sum, s) => sum + s.materiDone, 0);
+  const totalQuizDone = subjectStats.reduce((sum, s) => sum + s.quizDone, 0);
+
+  // Tutup modal progres pelajaran dengan tombol Escape
+  useEffect(() => {
+    if (!showSubjectsModal) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setShowSubjectsModal(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showSubjectsModal]);
+
+  const achievements = [
+    {
+      id: 'first',
+      title: 'Langkah Awal',
+      desc: 'Raih score pertama',
+      unlocked: liveScore > 0,
+      icon: FaStar,
+    },
+    {
+      id: 'streak',
+      title: 'Rajin Belajar',
+      desc: 'Streak 3 hari beruntun',
+      unlocked: liveStreak >= 3,
+      icon: FaFire,
+    },
+    {
+      id: 'scholar',
+      title: 'Bintang Kuis',
+      desc: 'Kumpulkan 500 score',
+      unlocked: liveScore >= 500,
+      icon: FaMedal,
+    },
+  ];
 
   return (
     <>
       <div className={styles.profileContainer}>
-        {/* --- PROFILE HEADER --- */}
+        {/* --- HEADER ATAS (Sticky) --- */}
         <header className={styles.profileHeader}>
-          {isAdmin && (
-            <button
-              type="button"
-              className={styles.adminTopLeftBtn}
-              onClick={() => navigate('/admin')}
-              title="Panel Admin"
-              aria-label="Panel Admin"
-            >
-              <FaShieldHalved aria-hidden="true" />
-            </button>
-          )}
-          <h1 className={styles.headerTitle}>Profil Saya</h1>
-          <p className={styles.headerSub}>Kelola foto profile dan informasi akun</p>
+          <div className={styles.headerSideLeft}>
+            {isEditMode ? (
+              <button
+                type="button"
+                className={styles.headerIconBtn}
+                onClick={() => setIsEditMode(false)}
+                aria-label="Kembali ke tampilan profil"
+              >
+                <FaArrowLeft aria-hidden="true" />
+              </button>
+            ) : isAdmin ? (
+              <button
+                type="button"
+                className={styles.headerIconBtn}
+                onClick={() => navigate('/admin')}
+                title="Panel Admin"
+                aria-label="Panel Admin"
+              >
+                <FaShieldHalved aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+
+          <div className={styles.headerCenter}>
+            <h1 className={styles.headerTitle}>
+              {isEditMode ? 'Edit Profil' : 'Profil'}
+            </h1>
+          </div>
+
+          <div className={styles.headerSideRight}>
+            {!isEditMode && isOwnProfile && (
+              <button
+                type="button"
+                className={styles.headerIconBtn}
+                onClick={() => setIsEditMode(true)}
+                title="Edit Profil"
+                aria-label="Edit Profil"
+              >
+                <FaPencil aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </header>
 
-        {/* --- AVATAR LAYOUT --- */}
-        <div className={styles.avatarSection}>
-          <div className={styles.avatarWrapper} onClick={() => !uploading && fileInputRef.current.click()}>
-            {currentUser?.photoURL ? (
-              <img src={currentUser.photoURL} alt="Avatar" className={styles.profileAvatar} />
-            ) : (
-              <div className={styles.avatarFallback}>{userInitial}</div>
-            )}
-            <div className={styles.editOverlay}>
-              <FaPencil />
+        {!isEditMode ? (
+          /* ================= MODE VIEW PROFIL ================= */
+          <div className={styles.viewContentStack}>
+            {/* Hero Identity Card */}
+            <section className={styles.heroCard}>
+              <div className={styles.heroBanner} aria-hidden="true" />
+              <div className={styles.heroBody}>
+                <div className={styles.heroAvatarWrap}>
+                  {profileData?.photoURL ? (
+                    <img
+                      src={profileData.photoURL}
+                      alt={displayName}
+                      className={styles.heroAvatar}
+                    />
+                  ) : (
+                    <div className={styles.heroAvatarFallback}>{userInitial}</div>
+                  )}
+                  <span className={styles.levelTag}>Lv. {liveLevel}</span>
+                </div>
+
+                <h2 className={styles.heroName}>{displayName}</h2>
+                <p className={styles.heroUsername}>@{displayUsername}</p>
+                <p className={styles.heroBio}>
+                  {bioText}
+                  {!hasRealBio && <span className={styles.previewTag}>Contoh</span>}
+                </p>
+
+                {/* Baris Pengikut, Mengikuti (berjejer + ikon + label di bawah angka), dan Like di paling kanan */}
+                <div className={styles.heroSocialRow}>
+                  <div className={styles.heroFollowGroup}>
+                    <div className={styles.heroFollowItem}>
+                      <span className={styles.heroFollowNum}>
+                        <FaUserGroup className={styles.heroFollowIcon} aria-hidden="true" />
+                        <strong>{followersCount.toLocaleString('id-ID')}</strong>
+                      </span>
+                      <span className={styles.heroFollowLabel}>Pengikut</span>
+                    </div>
+
+                    <div className={styles.heroFollowDivider} aria-hidden="true" />
+
+                    <div className={styles.heroFollowItem}>
+                      <span className={styles.heroFollowNum}>
+                        <FaUserCheck className={styles.heroFollowIcon} aria-hidden="true" />
+                        <strong>{followingCount.toLocaleString('id-ID')}</strong>
+                      </span>
+                      <span className={styles.heroFollowLabel}>Mengikuti</span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`${styles.heroLikeBtn} ${
+                      isOwnProfile
+                        ? styles.heroLikeBtnDisabled
+                        : hasLiked
+                          ? styles.likeActionActive
+                          : ''
+                    }`}
+                    onClick={handleToggleLike}
+                    disabled={isOwnProfile || likeBusy}
+                    aria-pressed={isOwnProfile ? undefined : hasLiked}
+                    title={
+                      isOwnProfile
+                        ? 'Tidak dapat menyukai profil sendiri'
+                        : hasLiked
+                          ? 'Batal suka profil ini'
+                          : 'Sukai profil ini'
+                    }
+                  >
+                    {!isOwnProfile && hasLiked ? (
+                      <FaHeart aria-hidden="true" />
+                    ) : (
+                      <FaRegHeart aria-hidden="true" />
+                    )}
+                    <span>{!isOwnProfile && hasLiked ? 'Disukai' : 'Like'}</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Grid Statistik Utama (4 card statistik murni) */}
+            <section className={styles.statsGrid} aria-label="Statistik utama">
+              <div className={styles.statCard}>
+                <span className={styles.statCardIcon}>
+                  <FaTrophy aria-hidden="true" />
+                </span>
+                <strong className={styles.statCardValue}>
+                  {liveScore.toLocaleString('id-ID')}
+                </strong>
+                <span className={styles.statCardLabel}>Score</span>
+              </div>
+
+              <div className={styles.statCard}>
+                <span className={styles.statCardIcon}>
+                  <FaFire aria-hidden="true" />
+                </span>
+                <strong className={styles.statCardValue}>{liveStreak} Hari</strong>
+                <span className={styles.statCardLabel}>Streak</span>
+              </div>
+
+              <div className={styles.statCard}>
+                <span className={styles.statCardIcon}>
+                  <FaLayerGroup aria-hidden="true" />
+                </span>
+                <strong className={styles.statCardValue}>Lv. {liveLevel}</strong>
+                <span className={styles.statCardLabel}>Level</span>
+              </div>
+
+              <div className={styles.statCard}>
+                <span className={styles.statCardIcon}>
+                  <FaHeart aria-hidden="true" />
+                </span>
+                <strong className={styles.statCardValue}>
+                  {likesCount.toLocaleString('id-ID')}
+                </strong>
+                <span className={styles.statCardLabel}>Like</span>
+              </div>
+            </section>
+
+            {/* Rincian (3 blok: Pelajaran paling jago + Materi + Quiz) */}
+            <section className={styles.sectionCard}>
+              <div className={styles.sectionHeaderRow}>
+                <h3 className={styles.sectionTitle}>Rincian</h3>
+              </div>
+              <div className={styles.rincianGrid}>
+                <button
+                  type="button"
+                  className={`${styles.rincianTile} ${styles.rincianTileClickable}`}
+                  onClick={() => setShowSubjectsModal(true)}
+                  aria-label="Lihat semua progres mata pelajaran"
+                >
+                  <span className={styles.rincianIconBox}>
+                    <TopSubjectIcon aria-hidden="true" />
+                  </span>
+                  <strong className={styles.rincianValue}>{topSubject.name}</strong>
+                  <span className={styles.rincianLabel}>
+                    Paling jago ({topSubject.percent}%)
+                  </span>
+                  <span className={styles.rincianMoreLink}>
+                    Lihat semua <FaChevronRight size={10} aria-hidden="true" />
+                  </span>
+                </button>
+
+                <div className={styles.rincianTile}>
+                  <span className={styles.rincianIconBox}>
+                    <FaBookOpen aria-hidden="true" />
+                  </span>
+                  <strong className={styles.rincianValue}>{totalMateriDone}</strong>
+                  <span className={styles.rincianLabel}>Materi Selesai</span>
+                </div>
+
+                <div className={styles.rincianTile}>
+                  <span className={styles.rincianIconBox}>
+                    <FaCircleQuestion aria-hidden="true" />
+                  </span>
+                  <strong className={styles.rincianValue}>{totalQuizDone}</strong>
+                  <span className={styles.rincianLabel}>Quiz Selesai</span>
+                </div>
+              </div>
+            </section>
+
+            {/* Pencapaian */}
+            <section className={styles.sectionCard}>
+              <div className={styles.sectionHeaderRow}>
+                <h3 className={styles.sectionTitle}>
+                  <FaAward aria-hidden="true" /> Pencapaian
+                </h3>
+              </div>
+              <div className={styles.achievementGrid}>
+                {achievements.map((item) => {
+                  const IconComp = item.icon;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`${styles.achievementTile} ${
+                        item.unlocked ? styles.achievementUnlocked : styles.achievementLocked
+                      }`}
+                    >
+                      <span className={styles.achievementIconBox}>
+                        <IconComp aria-hidden="true" />
+                      </span>
+                      <strong>{item.title}</strong>
+                      <span>{item.desc}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        ) : (
+          /* ================= MODE EDIT PROFIL ================= */
+          <div className={styles.editContentStack}>
+            {/* Avatar Editor */}
+            <div className={styles.avatarSection}>
+              <div
+                className={styles.avatarWrapper}
+                onClick={() => !uploading && fileInputRef.current.click()}
+              >
+                {profileData?.photoURL ? (
+                  <img
+                    src={profileData.photoURL}
+                    alt="Avatar"
+                    className={styles.profileAvatar}
+                  />
+                ) : (
+                  <div className={styles.avatarFallback}>{userInitial}</div>
+                )}
+                <div className={styles.editOverlay}>
+                  <FaPencil aria-hidden="true" />
+                </div>
+              </div>
+              <p className={styles.avatarHint}>Ketuk foto untuk mengganti avatar</p>
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                accept="image/*"
+                className={styles.hiddenInput}
+              />
+              {uploading && (
+                <p className={styles.uploadStatusText}>Mengunggah foto profil...</p>
+              )}
+            </div>
+
+            {/* Form Update Data */}
+            <form onSubmit={handleUpdateProfile} className={styles.profileForm}>
+              <div className={styles.inputGroup}>
+                <label htmlFor="fullName">Nama Lengkap</label>
+                <input
+                  type="text"
+                  id="fullName"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Nama lengkap (untuk sertifikat)"
+                  required
+                />
+              </div>
+
+              <div className={styles.inputGroup}>
+                <label htmlFor="username">Username</label>
+                <input
+                  type="text"
+                  id="username"
+                  value={username}
+                  onChange={(e) =>
+                    setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ''))
+                  }
+                  placeholder="Username tampil di game & chat"
+                  minLength={3}
+                  maxLength={20}
+                  required
+                />
+              </div>
+
+              <div className={styles.inputGroup}>
+                <label>Email</label>
+                <input
+                  type="email"
+                  value={profileData?.email || ''}
+                  disabled
+                  className={styles.disabledInput}
+                />
+              </div>
+
+              <button type="submit" className={styles.saveButton} disabled={loading}>
+                {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </form>
+
+            {/* Hub Keamanan */}
+            <div className={styles.securitySection}>
+              <h3>Keamanan Akun</h3>
+              <div className={styles.securityActions}>
+                <button
+                  type="button"
+                  onClick={handleResetPassword}
+                  className={styles.resetBtn}
+                  disabled={resettingPassword}
+                >
+                  <FaShieldHalved aria-hidden="true" />{' '}
+                  {resettingPassword ? 'Mengirim...' : 'Kirim Link Reset Sandi'}
+                </button>
+                <button
+                  type="button"
+                  onClick={openDeleteModal}
+                  className={styles.deleteBtn}
+                >
+                  <FaTrashCan aria-hidden="true" /> Hapus Akun Permanen
+                </button>
+              </div>
             </div>
           </div>
-          <input 
-            type="file" 
-            ref={fileInputRef} 
-            onChange={handleFileChange} 
-            accept="image/*" 
-            className={styles.hiddenInput} 
-          />
-          {uploading && <p className={styles.uploadStatusText}>Mengunggah foto profil...</p>}
-        </div>
-
-        {/* --- FORM UPDATE DATA --- */}
-        <form onSubmit={handleUpdateProfile} className={styles.profileForm}>
-          <div className={styles.inputGroup}>
-            <label htmlFor="fullName">Nama Lengkap</label>
-            <input
-              type="text"
-              id="fullName"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Nama lengkap (untuk sertifikat)"
-              required
-            />
-          </div>
-
-          <div className={styles.inputGroup}>
-            <label htmlFor="username">Username</label>
-            <input
-              type="text"
-              id="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ''))}
-              placeholder="Username tampil di game & chat"
-              minLength={3}
-              maxLength={20}
-              required
-            />
-          </div>
-
-          <div className={styles.inputGroup}>
-            <label>Email</label>
-            <input type="email" value={currentUser?.email || ''} disabled className={styles.disabledInput} />
-          </div>
-
-          <button type="submit" className={styles.saveButton} disabled={loading}>
-            {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
-          </button>
-        </form>
-
-        {/* --- HUB KEAMANAN --- */}
-        <div className={styles.securitySection}>
-          <h3>Keamanan Akun</h3>
-          <div className={styles.securityActions}>
-            <button type="button" onClick={handleResetPassword} className={styles.resetBtn} disabled={resettingPassword}>
-              <FaShieldHalved /> {resettingPassword ? 'Mengirim...' : 'Kirim Link Reset Sandi'}
-            </button>
-            <button type="button" onClick={openDeleteModal} className={styles.deleteBtn}>
-              <FaTrashCan /> Hapus Akun Permanen
-            </button>
-          </div>
-        </div>
+        )}
       </div>
 
       {/* --- ✂️ MOBILE PINCH-TO-ZOOM CROP SQUARE EDITOR WITH GRID --- */}
@@ -492,6 +1022,69 @@ const ProfilePage = () => {
               >
                 {deletingAccount ? 'Menghapus...' : isGoogleOnlyForDelete ? 'Verifikasi & Hapus' : 'Hapus'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL PROGRES SEMUA MATA PELAJARAN */}
+      {showSubjectsModal && (
+        <div
+          className={styles.modalOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Progres semua mata pelajaran"
+          onClick={() => setShowSubjectsModal(false)}
+        >
+          <div
+            className={styles.subjectsModalCard}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={styles.subjectsModalHeader}>
+              <div>
+                <h3>Progres Mata Pelajaran</h3>
+                <p>Urutan dari bidang paling dikuasai</p>
+              </div>
+              <button
+                type="button"
+                className={styles.modalCloseIconBtn}
+                onClick={() => setShowSubjectsModal(false)}
+                aria-label="Tutup modal progres pelajaran"
+              >
+                <FaXmark aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className={styles.subjectsModalList}>
+              {subjectStats.map((subj, idx) => {
+                const SubjIcon = getSubjectIcon(subj.id);
+                return (
+                  <div key={subj.id} className={styles.subjectProgressItem}>
+                    <div className={styles.subjectProgressTop}>
+                      <span className={styles.subjectProgressIcon}>
+                        <SubjIcon aria-hidden="true" />
+                      </span>
+                      <div className={styles.subjectProgressMeta}>
+                        <div className={styles.subjectProgressNameRow}>
+                          <strong>{subj.name}</strong>
+                          {idx === 0 && (
+                            <span className={styles.topSubjectTag}>Paling Jago</span>
+                          )}
+                        </div>
+                        <span className={styles.subjectProgressSub}>
+                          {subj.materiDone}/{subj.materiTotal} materi · {subj.quizDone}/{subj.quizTotal} quiz
+                        </span>
+                      </div>
+                      <span className={styles.subjectPercentTxt}>{subj.percent}%</span>
+                    </div>
+                    <div className={styles.subjectBarTrack}>
+                      <div
+                        className={styles.subjectBarFill}
+                        style={{ width: `${subj.percent}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

@@ -88,129 +88,166 @@ const LeaderboardPage = () => {
     setSelectedAvatar({ url: photoUrl || fallbackUrl, name: name || 'User' });
   };
 
-  const renderContent = () => {
-    if (loading && ranks.length === 0) return <LeaderboardSkeleton />;
-    if (error && ranks.length === 0) return <div className={styles.errorText}>{error}</div>;
-    if (ranks.length === 0) return <div className={styles.errorText}>Belum ada kompetitor aktif.</div>;
-
-    const top3 = ranks.slice(0, 3);
-    const remainingPlayers = ranks.slice(3);
-
-    // Urutan visual podium: Juara 2 (kiri), Juara 1 (tengah), Juara 3 (kanan)
-    const podiumOrder = [
-      top3[1] && { player: top3[1], originalRank: 2, positionClass: styles.silverPodium, delay: '0.12s' },
-      top3[0] && { player: top3[0], originalRank: 1, positionClass: styles.goldPodium, delay: '0s' },
-      top3[2] && { player: top3[2], originalRank: 3, positionClass: styles.bronzePodium, delay: '0.18s' }
-    ].filter(Boolean);
-
+  const renderRankRow = (player, rankLabel, isCurrentUser, animIndex = 0) => {
+    const playerLabel = player.username || player.name || 'User';
     return (
-      <>
-        {/* Podium 3 Besar */}
-        <div className={styles.podiumContainer}>
-          {podiumOrder.map(({ player, originalRank, positionClass, delay }) => {
-            const isMe = player.uid === currentUser?.uid;
-            const playerLabel = player.username || player.name || 'User';
-            return (
+      <div
+        key={`${player.uid || player.id || 'self'}-${rankLabel}`}
+        className={`${styles.rankItem} ${isCurrentUser ? styles.currentUser : ''}`}
+        style={{ '--row-index': animIndex }}
+      >
+        <div className={styles.rankLeftSection}>
+          <span className={styles.rankNumber}>{rankLabel}</span>
+          <div className={styles.avatarClickableWrapper}>
+            {player.photoURL ? (
+              <img
+                src={player.photoURL}
+                alt={playerLabel}
+                className={styles.avatar}
+                onClick={(e) => handleAvatarClick(e, player.photoURL, playerLabel)}
+              />
+            ) : (
               <div
-                key={player.uid || player.id}
-                className={`${styles.podiumColumn} ${positionClass} ${isMe ? styles.podiumMe : ''}`}
-                style={{ '--anim-delay': delay }}
+                className={styles.avatarFallback}
+                onClick={(e) => handleAvatarClick(e, null, playerLabel)}
               >
-                <div className={styles.podiumAvatarWrapper}>
-                  {originalRank === 1 && <FaCrown className={styles.crownIcon} />}
-                  {player.photoURL ? (
-                    <img
-                      src={player.photoURL}
-                      alt={playerLabel}
-                      className={styles.podiumAvatar}
-                      onClick={(e) => handleAvatarClick(e, player.photoURL, playerLabel)}
-                    />
-                  ) : (
-                    <div
-                      className={styles.podiumAvatarFallback}
-                      onClick={(e) => handleAvatarClick(e, null, playerLabel)}
-                    >
-                      {getInitial(playerLabel)}
-                    </div>
-                  )}
-                  <span className={styles.podiumRankBadge}>
-                    {originalRank === 1 ? <FaTrophy /> : <FaMedal />}
-                  </span>
-                </div>
-                <div className={styles.podiumInfo}>
-                  <span className={styles.podiumName}>
-                    {isMe ? 'Kamu' : playerLabel}
-                  </span>
-                  <span className={styles.podiumScore}>
-                    <FaStar className={styles.starIconMini} />
-                    {player.score?.toLocaleString('id-ID') || 0}
-                  </span>
-                </div>
-                <div className={styles.podiumBase}>
-                  <span className={styles.podiumNumber}>{originalRank}</span>
-                </div>
+                {getInitial(playerLabel)}
               </div>
-            );
-          })}
+            )}
+          </div>
+          <span className={styles.name}>
+            {isCurrentUser ? 'Kamu (Peringkatmu)' : playerLabel}
+          </span>
         </div>
+        <div className={styles.rankRightSection}>
+          <span className={styles.score}>
+            {(player.score ?? 0).toLocaleString('id-ID')} <span className={styles.poinLabel}>Poin</span>
+          </span>
+        </div>
+      </div>
+    );
+  };
 
-        {/* Daftar Peringkat Lanjutan (Rank 4+) */}
-        <div className={styles.rankList}>
-          {remainingPlayers.map((player, index) => {
-            const actualRank = index + 4;
-            const isCurrentUser = player.uid === currentUser?.uid;
-            const playerLabel = player.username || player.name || 'User';
+  const myUid = currentUser?.uid;
+  const myIndex = myUid ? ranks.findIndex((p) => (p.uid || p.id) === myUid) : -1;
+  const top3 = ranks.slice(0, 3);
+  const top4To10 = ranks.slice(3, 10);
 
-            return (
-              <div
-                key={player.uid || player.id}
-                className={`${styles.rankItem} ${isCurrentUser ? styles.currentUser : ''}`}
-                style={{ '--row-index': index }}
-              >
-                <div className={styles.rankLeftSection}>
-                  <span className={styles.rankNumber}>{actualRank}</span>
-                  <div className={styles.avatarClickableWrapper}>
+  // Jika posisi user di luar top 10, tampilkan baris pribadinya setelah peringkat 10
+  const showPrivateSelfRow =
+    Boolean(myUid) &&
+    (myIndex >= 10 || (myIndex === -1 && ranks.length >= 10));
+  const privateSelfPlayer =
+    myIndex >= 10
+      ? ranks[myIndex]
+      : {
+          uid: myUid,
+          name: currentUser?.name || currentUser?.displayName || 'Kamu',
+          username: currentUser?.username || currentUser?.name || 'Kamu',
+          photoURL: currentUser?.photoURL || null,
+          score: currentUser?.score ?? 0,
+        };
+  const privateSelfRankLabel = myIndex >= 10 ? myIndex + 1 : '100+';
+
+  // Urutan visual podium: Juara 2 (kiri), Juara 1 (tengah), Juara 3 (kanan)
+  const podiumOrder = [
+    top3[1] && { player: top3[1], originalRank: 2, positionClass: styles.silverPodium, delay: '0.12s' },
+    top3[0] && { player: top3[0], originalRank: 1, positionClass: styles.goldPodium, delay: '0s' },
+    top3[2] && { player: top3[2], originalRank: 3, positionClass: styles.bronzePodium, delay: '0.18s' }
+  ].filter(Boolean);
+
+  const hasData = ranks.length > 0;
+
+  return (
+    <div className={styles.leaderboardContainer}>
+      {/* Bagian Atas Sticky: Judul + Podium Top 3 */}
+      <div className={styles.stickyTopSection}>
+        <header className={styles.headerArea}>
+          <h1 className={styles.title}>Papan Peringkat</h1>
+          <p className={styles.description}>Uji keahlian otakmu bersama jawara sekolah lainnya!</p>
+        </header>
+
+        {hasData && (
+          <div className={styles.podiumContainer}>
+            {podiumOrder.map(({ player, originalRank, positionClass, delay }) => {
+              const isMe = (player.uid || player.id) === myUid;
+              const playerLabel = player.username || player.name || 'User';
+              return (
+                <div
+                  key={player.uid || player.id}
+                  className={`${styles.podiumColumn} ${positionClass} ${isMe ? styles.podiumMe : ''}`}
+                  style={{ '--anim-delay': delay }}
+                >
+                  <div className={styles.podiumAvatarWrapper}>
+                    {originalRank === 1 && <FaCrown className={styles.crownIcon} />}
                     {player.photoURL ? (
                       <img
                         src={player.photoURL}
                         alt={playerLabel}
-                        className={styles.avatar}
+                        className={styles.podiumAvatar}
                         onClick={(e) => handleAvatarClick(e, player.photoURL, playerLabel)}
                       />
                     ) : (
                       <div
-                        className={styles.avatarFallback}
+                        className={styles.podiumAvatarFallback}
                         onClick={(e) => handleAvatarClick(e, null, playerLabel)}
                       >
                         {getInitial(playerLabel)}
                       </div>
                     )}
+                    <span className={styles.podiumRankBadge}>
+                      {originalRank === 1 ? <FaTrophy /> : <FaMedal />}
+                    </span>
                   </div>
-                  <span className={styles.name}>
-                    {isCurrentUser ? 'Kamu (Di Sini)' : playerLabel}
-                  </span>
+                  <div className={styles.podiumInfo}>
+                    <span className={styles.podiumName}>
+                      {isMe ? 'Kamu' : playerLabel}
+                    </span>
+                    <span className={styles.podiumScore}>
+                      <FaStar className={styles.starIconMini} />
+                      {(player.score ?? 0).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className={styles.podiumBase}>
+                    <span className={styles.podiumNumber}>{originalRank}</span>
+                  </div>
                 </div>
-                <div className={styles.rankRightSection}>
-                  <span className={styles.score}>
-                    {player.score?.toLocaleString('id-ID') || 0} <span className={styles.poinLabel}>Poin</span>
-                  </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Area Scroll Bawah: Peringkat 4–10 + Posisi Pribadi (jika di luar Top 10) */}
+      <div className={styles.rankScrollArea}>
+        {loading && ranks.length === 0 ? (
+          <LeaderboardSkeleton />
+        ) : error && ranks.length === 0 ? (
+          <div className={styles.errorText}>{error}</div>
+        ) : ranks.length === 0 ? (
+          <div className={styles.errorText}>Belum ada kompetitor aktif.</div>
+        ) : (
+          <div className={styles.rankList}>
+            {top4To10.map((player, index) => {
+              const actualRank = index + 4;
+              const isCurrentUser = (player.uid || player.id) === myUid;
+              return renderRankRow(player, actualRank, isCurrentUser, index);
+            })}
+
+            {showPrivateSelfRow && (
+              <>
+                <div className={styles.privateRankDivider} aria-hidden="true">
+                  <span className={styles.dividerDot} />
+                  <span className={styles.dividerDot} />
+                  <span className={styles.dividerDot} />
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      </>
-    );
-  };
-
-  return (
-    <div className={styles.leaderboardContainer}>
-      <header className={styles.headerArea}>
-        <h1 className={styles.title}>Papan Peringkat</h1>
-        <p className={styles.description}>Uji keahlian otakmu bersama jawara sekolah lainnya!</p>
-      </header>
-
-      {renderContent()}
+                <div className={styles.privateRankCaption}>Peringkatmu saat ini (hanya terlihat olehmu)</div>
+                {renderRankRow(privateSelfPlayer, privateSelfRankLabel, true, top4To10.length)}
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Modal Preview Foto Profil */}
       {selectedAvatar && (

@@ -13,6 +13,10 @@ import {
   INITIAL_RECENT_ACTIVITIES,
 } from '../../data/adminDummyData';
 import { fetchMateriSummaryStats, formatFirestoreError } from '../../services/materiAdminService';
+import {
+  fetchUsersSummaryStats,
+  formatUserFirestoreError,
+} from '../../services/userAdminService';
 import styles from './AdminDashboard.module.css';
 import {
   FaUsers,
@@ -235,35 +239,120 @@ const AdminDashboard = () => {
     perMapel: [],
   });
 
+  const [usersStats, setUsersStats] = useState({
+    loading: true,
+    error: '',
+    totalUsers: 0,
+    onlineUsers: 0,
+    adminCount: 0,
+    regularCount: 0,
+    verifiedCount: 0,
+    newThisWeek: 0,
+  });
+
   useEffect(() => {
     let active = true;
-    const loadMateriStats = async () => {
-      try {
-        const summary = await fetchMateriSummaryStats();
-        if (!active) return;
+    const loadDashboardStats = async () => {
+      const [materiResult, usersResult] = await Promise.allSettled([
+        fetchMateriSummaryStats(),
+        fetchUsersSummaryStats(),
+      ]);
+      if (!active) return;
+
+      if (materiResult.status === 'fulfilled') {
         setMateriStats({
           loading: false,
           error: '',
-          ...summary,
+          ...materiResult.value,
         });
-      } catch (error) {
-        console.error('Gagal memuat statistik materi:', error);
-        if (!active) return;
+      } else {
+        console.error('Gagal memuat statistik materi:', materiResult.reason);
         setMateriStats((prev) => ({
           ...prev,
           loading: false,
-          error: formatFirestoreError(error, 'Gagal memuat statistik materi.'),
+          error: formatFirestoreError(materiResult.reason, 'Gagal memuat statistik materi.'),
+        }));
+      }
+
+      if (usersResult.status === 'fulfilled') {
+        setUsersStats({
+          loading: false,
+          error: '',
+          ...usersResult.value,
+        });
+      } else {
+        console.error('Gagal memuat statistik pengguna:', usersResult.reason);
+        setUsersStats((prev) => ({
+          ...prev,
+          loading: false,
+          error: formatUserFirestoreError(usersResult.reason, 'Gagal memuat statistik pengguna.'),
         }));
       }
     };
 
-    loadMateriStats();
+    loadDashboardStats();
     return () => {
       active = false;
     };
   }, []);
 
   const kpiCards = ADMIN_KPIS.map((kpi) => {
+    if (kpi.id === 'total-users') {
+      if (usersStats.loading) {
+        return {
+          ...kpi,
+          value: null,
+          displayValue: '...',
+          delta: 'Menyinkronkan Firestore...',
+          trend: 'neutral',
+        };
+      }
+      if (usersStats.error) {
+        return {
+          ...kpi,
+          value: null,
+          displayValue: '—',
+          delta: 'Gagal memuat data',
+          trend: 'neutral',
+        };
+      }
+      return {
+        ...kpi,
+        value: usersStats.totalUsers,
+        displayValue: formatNumber(usersStats.totalUsers),
+        delta: `${formatNumber(usersStats.adminCount)} admin · ${formatNumber(usersStats.newThisWeek)} baru 7 hari`,
+        trend: usersStats.newThisWeek > 0 ? 'up' : 'neutral',
+      };
+    }
+
+    if (kpi.id === 'active-users') {
+      if (usersStats.loading) {
+        return {
+          ...kpi,
+          value: null,
+          displayValue: '...',
+          delta: 'Menyinkronkan Firestore...',
+          trend: 'neutral',
+        };
+      }
+      if (usersStats.error) {
+        return {
+          ...kpi,
+          value: null,
+          displayValue: '—',
+          delta: 'Gagal memuat data',
+          trend: 'neutral',
+        };
+      }
+      return {
+        ...kpi,
+        value: usersStats.onlineUsers,
+        displayValue: formatNumber(usersStats.onlineUsers),
+        delta: `${formatNumber(usersStats.verifiedCount)} akun terverifikasi`,
+        trend: usersStats.onlineUsers > 0 ? 'up' : 'neutral',
+      };
+    }
+
     if (kpi.id !== 'total-materi') return kpi;
     if (materiStats.loading) {
       return {
@@ -316,7 +405,7 @@ const AdminDashboard = () => {
         <div>
           <h1 className={styles.heading}>Ringkasan QuizPride</h1>
           <p className={styles.subheading}>
-            Pantau statistik utama dan kelola aplikasi dengan cepat. Kartu Total Materi sudah tersinkronisasi langsung dengan Firestore.
+            Pantau statistik utama dan kelola aplikasi dengan cepat. Data Pengguna dan Materi sudah tersinkronisasi langsung dengan Firestore.
           </p>
         </div>
       </section>
@@ -325,14 +414,25 @@ const AdminDashboard = () => {
       <section className={styles.kpiGrid} aria-label="Statistik utama">
         {kpiCards.map((kpi) => {
           const Icon = KPI_ICONS[kpi.id] || FaUsers;
-          const isMateriCard = kpi.id === 'total-materi';
+          const targetRoute =
+            kpi.id === 'total-materi'
+              ? '/admin/materi'
+              : kpi.id === 'total-users' || kpi.id === 'active-users'
+                ? '/admin/administrator'
+                : null;
+          const linkTitle =
+            targetRoute === '/admin/materi'
+              ? 'Buka halaman kelola materi'
+              : targetRoute === '/admin/administrator'
+                ? 'Buka halaman manajemen pengguna'
+                : undefined;
           return (
             <article
               key={kpi.id}
               className={styles.kpiCard}
-              onClick={isMateriCard ? () => navigate('/admin/materi') : undefined}
-              style={isMateriCard ? { cursor: 'pointer' } : undefined}
-              title={isMateriCard ? 'Buka halaman kelola materi' : undefined}
+              onClick={targetRoute ? () => navigate(targetRoute) : undefined}
+              style={targetRoute ? { cursor: 'pointer' } : undefined}
+              title={linkTitle}
             >
               <div className={styles.kpiTop}>
                 <span className={styles.kpiLabel}>{kpi.label}</span>

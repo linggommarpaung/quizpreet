@@ -4,23 +4,38 @@
 .leaderboardContainer {
     max-width: 720px;
     margin: 0 auto;
-    padding: max(20px, env(safe-area-inset-top)) 16px var(--bottom-dock-clearance);
-    min-height: 100vh;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0 16px;
+    box-sizing: border-box;
     background-color: var(--background-color);
     font-family: var(--font-sans);
     transition: background-color 0.25s ease;
 }
 
+/* ==================== AREA ATAS STICKY (HEADER + TOP 3) ==================== */
+.stickyTopSection {
+    flex-shrink: 0;
+    padding: max(18px, env(safe-area-inset-top)) 0 14px;
+    background-color: var(--background-color);
+    border-bottom: 1px solid var(--border-color);
+    z-index: 10;
+}
+
 /* ==================== HEADER ==================== */
 .headerArea {
     text-align: center;
-    margin: 4px 0 24px;
+    margin: 2px 0 18px;
     animation: fadeInDown 0.42s ease-out both;
 }
 
 .title {
     margin: 0 0 4px;
-    font-size: 1.28rem;
+    font-size: 1.24rem;
     font-weight: 800;
     letter-spacing: -0.02em;
     color: var(--text-color);
@@ -28,7 +43,7 @@
 
 .description {
     margin: 0;
-    font-size: 0.8rem;
+    font-size: 0.79rem;
     color: var(--text-color-muted);
     line-height: 1.45;
 }
@@ -39,8 +54,8 @@
     justify-content: center;
     align-items: flex-end;
     gap: 12px;
-    height: 185px;
-    margin-bottom: 28px;
+    height: 175px;
+    margin-bottom: 0;
     padding: 0 4px;
 }
 
@@ -178,11 +193,43 @@
     font-weight: 800;
 }
 
-/* ==================== DAFTAR PERINGKAT (RANK 4+) ==================== */
+/* ==================== AREA SCROLL PERINGKAT (RANK 4–10 + PRIBADI) ==================== */
+.rankScrollArea {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 0 var(--bottom-dock-clearance);
+}
+
 .rankList {
     display: flex;
     flex-direction: column;
     gap: 10px;
+}
+
+.privateRankDivider {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 0 2px;
+}
+
+.dividerDot {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background-color: var(--text-color-subtle);
+    opacity: 0.7;
+}
+
+.privateRankCaption {
+    text-align: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-color-muted);
+    margin: 0 0 2px;
 }
 
 .rankItem {
@@ -209,9 +256,9 @@
 }
 
 .rankNumber {
-    min-width: 18px;
+    min-width: 28px;
     text-align: center;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 800;
     color: var(--text-color-subtle);
     font-variant-numeric: tabular-nums;
@@ -420,7 +467,9 @@
 }
 
 @media (min-width: 768px) {
-    .leaderboardContainer { padding: 28px 24px 116px; }
+    .leaderboardContainer { padding: 0 24px; }
+    .stickyTopSection { padding: 24px 0 16px; }
+    .rankScrollArea { padding: 16px 0 116px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

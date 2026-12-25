@@ -4,7 +4,7 @@
 // dan menampilkan isi konten HTML secara aman serta rapi melalui HtmlMateriViewer.
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useOutletContext } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
@@ -48,8 +48,9 @@ const getSubjectIcon = (mapelId) => {
 };
 
 const ForumPage = () => {
-  const navigate = useNavigate();
-  const { socket, onlineUserIds } = useSocket();
+  const outletContext = useOutletContext() || {};
+  const { setHideBottomNav } = outletContext;
+  const { onlineUserIds } = useSocket();
   const { currentUser } = useAuth();
 
   const [activeTab, setActiveTab] = useState('materi');
@@ -120,12 +121,14 @@ const ForumPage = () => {
   }, [chatMessages, activeTab]);
 
   const handleTabChange = (nextTab) => {
-    if (nextTab === 'ai') {
-      navigate('/ai-chat');
-      return;
-    }
     setActiveTab(nextTab);
   };
+
+  useEffect(() => {
+    if (!setHideBottomNav) return undefined;
+    setHideBottomNav(activeTab === 'chat');
+    return () => setHideBottomNav(false);
+  }, [activeTab, setHideBottomNav]);
 
   const handleSendChat = async (e) => {
     e.preventDefault();
@@ -338,11 +341,6 @@ const ForumPage = () => {
               setInputChat={setInputChat}
               chatEndRef={chatEndRef}
               handleSendChat={handleSendChat}
-              handleExitChatMode={() => {
-                setActiveTab('materi');
-                setViewLevel(0);
-              }}
-              socket={socket}
               onlineUserIds={onlineUserIds}
             />
           )}

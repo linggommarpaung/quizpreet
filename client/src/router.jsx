@@ -21,7 +21,6 @@ const IndexPage = lazy(() => import('./pages/IndexPage'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
 const QuizLobby = lazy(() => import('./pages/QuizLobby'));
 const VerificationPage = lazy(() => import('./pages/VerificationPage'));
-const AIChatPage = lazy(() => import('./pages/AIChatPage'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const AdministratorPage = lazy(() => import('./pages/admin/AdministratorPage'));
 const QuizListPage = lazy(() => import('./pages/admin/QuizListPage'));
@@ -115,7 +114,6 @@ export const router = createBrowserRouter([
           { path: 'contest/1v1/lobby/:lobbyId', element: <QuizLobby /> },
           { path: 'contest/group', element: <LobbyGroupPage /> },
           { path: 'contest/group/lobby/:roomId', element: <LobbyGroupPage /> },
-          { path: 'ai-chat', element: <AIChatPage /> },
           { path: 'materi/:topicId', element: <MaterialPage /> },
         ],
       },

@@ -162,6 +162,7 @@ export function AuthProvider({ children }) {
           exp: 0,
           koin: 0,
           level: 1,
+          likes: 0,
           score: 0,
           streak: 0,
           isOnline: verified,

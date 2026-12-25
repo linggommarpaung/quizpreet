@@ -42,8 +42,8 @@
   --radius-xl: 22px;
   --radius-pill: 999px;
 
-  /* Layout Spacing */
-  --bottom-dock-clearance: 104px;
+  /* Layout Spacing (batas scroll bawah tepat di atas floating glass nav bar) */
+  --bottom-dock-clearance: calc(104px + env(safe-area-inset-bottom));
 
   /* Status Colors: Success */
   --success-color: #16a34a;

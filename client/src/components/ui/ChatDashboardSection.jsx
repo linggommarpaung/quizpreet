@@ -1,88 +1,222 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { db } from '../../config/firebaseConfig';
-import { 
-  collection, 
-  getDocs, 
-  query
-} from 'firebase/firestore';
+// client/src/components/ui/ChatDashboardSection.jsx
+// Hub obrolan bergaya WhatsApp: search bar + icon notifikasi (Pengikut / Mengikuti / Follback) -> tab Teman & Global.
+// List Teman hanya menampilkan pengguna yang saling follow (mutual) menggunakan subkoleksi users/{uid}/followers & following.
+
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  getDummyPersonalMessages,
-  addDummyPersonalMessage,
-  markDummyPersonalRead
-} from '../../data/dummyData';
-import { useSocket } from '../../contexts/SocketContext';
+  collection,
+  getDocs,
+  onSnapshot,
+} from 'firebase/firestore';
 import { toast } from 'react-hot-toast';
-import { 
-  FaArrowLeft, 
-  FaPaperPlane, 
-  FaChevronRight, 
-  FaMagnifyingGlass, 
-  FaCircleUser, 
-  FaEarthAsia, 
-  FaComments,
+import {
+  FaArrowLeft,
+  FaPaperPlane,
+  FaMagnifyingGlass,
+  FaBell,
+  FaCircleUser,
+  FaEarthAsia,
+  FaUserGroup,
+  FaUserPlus,
+  FaUserCheck,
+  FaUserMinus,
   FaMessage,
   FaCheck,
   FaCheckDouble,
-  FaXmark
-} from 'react-icons/fa6'; 
+  FaXmark,
+  FaSpinner,
+} from 'react-icons/fa6';
+import { db } from '../../config/firebaseConfig';
+import { useSocket } from '../../contexts/SocketContext';
+import {
+  followUser,
+  unfollowUser,
+  getTimestampMillis,
+  formatFollowTimestamp,
+} from '../../services/followService';
+import {
+  getDummyPersonalMessages,
+  addDummyPersonalMessage,
+  markDummyPersonalRead,
+} from '../../data/dummyData';
 import styles from './ChatDashboardSection.module.css';
 
-const ChatDashboardSection = ({ 
-  currentUser, 
-  handleExitChatMode, 
-  chatMessages, 
-  handleSendChat, 
-  inputChat, 
-  setInputChat, 
+const generatePersonalRoomId = (uid1, uid2) => [uid1, uid2].sort().join('_');
+
+const formatChatTime = (ts) => {
+  if (!ts) return '';
+  const date = typeof ts === 'number' ? new Date(ts) : new Date(ts);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+};
+
+const ChatDashboardSection = ({
+  currentUser,
+  chatMessages = [],
+  handleSendChat,
+  inputChat,
+  setInputChat,
   chatEndRef,
-  socket,
+  onlineUserIds = [],
 }) => {
-  const { onlineUserIds, unreadPerUser } = useSocket();
-  const [chatSubTab, setChatSubTab] = useState('global'); // 'global' atau 'personal'
+  const { unreadPerUser } = useSocket();
+
+  // Tab default: 'teman' (personal chat mutual follow), tab sebelahnya: 'global'
+  const [chatSubTab, setChatSubTab] = useState('teman');
   const [searchQuery, setSearchQuery] = useState('');
   const [allUsers, setAllUsers] = useState([]);
-  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [loadingUsers, setLoadingUsers] = useState(true);
+  const [followBusyId, setFollowBusyId] = useState(null);
 
-  // State Manajemen Personal Chat Baru
-  const [activePersonalRoom, setActivePersonalRoom] = useState(null); // Menyimpan objek user yang sedang diajak chat
+  // State real-time dari subkoleksi Firestore users/{uid}/followers & following
+  const [followersList, setFollowersList] = useState([]);
+  const [followingList, setFollowingList] = useState([]);
+  const [loadingFollows, setLoadingFollows] = useState(true);
+  const [followPermissionDenied, setFollowPermissionDenied] = useState(false);
+
+  // Modal notifikasi (ikon lonceng di sebelah kanan search bar)
+  const [showNotifModal, setShowNotifModal] = useState(false);
+  const [notifTab, setNotifTab] = useState('followers'); // 'followers' | 'following'
+
+  // State room chat personal yang sedang dibuka
+  const [activePersonalRoom, setActivePersonalRoom] = useState(null);
   const [personalMessages, setPersonalMessages] = useState([]);
   const [inputPersonalChat, setInputPersonalChat] = useState('');
   const personalChatEndRef = useRef(null);
 
-  // State Modal Pop-up Foto Profil
+  // Modal preview foto profil
   const [previewPhotoUser, setPreviewPhotoUser] = useState(null);
 
-  // 1. Ambil data user dari Firestore untuk tab daftar kontak
+  // Ambil daftar pengguna dari Firestore (kecualikan diri sendiri)
   useEffect(() => {
+    let active = true;
     const fetchUsers = async () => {
-      if (chatSubTab !== 'personal') return;
       setLoadingUsers(true);
       try {
-        const q = query(collection(db, 'users'));
-        const snap = await getDocs(q);
+        const snap = await getDocs(collection(db, 'users'));
+        if (!active) return;
         const usersList = snap.docs
-          .map(doc => ({ id: doc.id, ...doc.data() }))
-          .filter(u => u.id !== currentUser?.uid); // Kecualikan diri sendiri
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((u) => u.id !== currentUser?.uid);
         setAllUsers(usersList);
       } catch (err) {
-        console.error("Error fetching users:", err);
-        toast.error("Gagal memuat daftar pengguna");
+        console.error('Gagal memuat daftar pengguna:', err);
+        if (active) toast.error('Gagal memuat daftar pengguna.');
       } finally {
-        setLoadingUsers(false);
+        if (active) setLoadingUsers(false);
       }
     };
 
     fetchUsers();
-  }, [chatSubTab, currentUser?.uid]);
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.uid]);
 
-  // Helper membuat Room ID unik gabungan dua UID secara urut alfabet
-  const generatePersonalRoomId = (uid1, uid2) => {
-    return [uid1, uid2].sort().join('_');
-  };
-
-  // 2. [DUMMY SEMENTARA] Muat Data Pesan Personal Chat dari memori lokal
+  // Sinkronisasi real-time subkoleksi followers & following milik pengguna saat ini
   useEffect(() => {
-    if (!activePersonalRoom || !currentUser) {
+    if (!currentUser?.uid) {
+      setFollowersList([]);
+      setFollowingList([]);
+      setLoadingFollows(false);
+      return undefined;
+    }
+
+    setLoadingFollows(true);
+    setFollowPermissionDenied(false);
+    let followersLoaded = false;
+    let followingLoaded = false;
+    let followersDenied = false;
+    let followingDenied = false;
+
+    const markLoadedIfReady = () => {
+      if (followersLoaded && followingLoaded) setLoadingFollows(false);
+    };
+
+    const followersRef = collection(db, 'users', currentUser.uid, 'followers');
+    const followingRef = collection(db, 'users', currentUser.uid, 'following');
+
+    const unsubFollowers = onSnapshot(
+      followersRef,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => {
+            const data = d.data() || {};
+            return {
+              uid: data.uid || d.id,
+              followedAt: data.followedAt || null,
+            };
+          })
+          .sort((a, b) => getTimestampMillis(b.followedAt) - getTimestampMillis(a.followedAt));
+        setFollowersList(rows);
+        followersDenied = false;
+        setFollowPermissionDenied(followingDenied);
+        followersLoaded = true;
+        markLoadedIfReady();
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          followersDenied = true;
+          setFollowPermissionDenied(true);
+          console.warn('Akses subkoleksi pengikut belum diizinkan. Deploy ulang firestore.rules untuk mengaktifkan fitur follow.');
+        } else {
+          console.error('Gagal memuat data pengikut:', err);
+        }
+        followersLoaded = true;
+        markLoadedIfReady();
+      }
+    );
+
+    const unsubFollowing = onSnapshot(
+      followingRef,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => {
+            const data = d.data() || {};
+            return {
+              uid: data.uid || d.id,
+              followedAt: data.followedAt || null,
+            };
+          })
+          .sort((a, b) => getTimestampMillis(b.followedAt) - getTimestampMillis(a.followedAt));
+        setFollowingList(rows);
+        followingDenied = false;
+        setFollowPermissionDenied(followersDenied);
+        followingLoaded = true;
+        markLoadedIfReady();
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          followingDenied = true;
+          setFollowPermissionDenied(true);
+          console.warn('Akses subkoleksi mengikuti belum diizinkan. Deploy ulang firestore.rules untuk mengaktifkan fitur follow.');
+        } else {
+          console.error('Gagal memuat data mengikuti:', err);
+        }
+        followingLoaded = true;
+        markLoadedIfReady();
+      }
+    );
+
+    return () => {
+      unsubFollowers();
+      unsubFollowing();
+    };
+  }, [currentUser?.uid]);
+
+  // Tutup modal notifikasi dengan tombol Escape
+  useEffect(() => {
+    if (!showNotifModal) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setShowNotifModal(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showNotifModal]);
+
+  // Muat pesan personal (penyimpanan lokal sementara)
+  useEffect(() => {
+    if (!activePersonalRoom || !currentUser?.uid) {
       setPersonalMessages([]);
       return;
     }
@@ -91,15 +225,87 @@ const ChatDashboardSection = ({
     markDummyPersonalRead(roomId, currentUser.uid);
     setPersonalMessages(getDummyPersonalMessages(roomId));
 
-    setTimeout(() => {
+    const timerId = window.setTimeout(() => {
       personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 100);
-  }, [activePersonalRoom, currentUser]);
+    }, 80);
+    return () => window.clearTimeout(timerId);
+  }, [activePersonalRoom, currentUser?.uid]);
 
-  // 3. [DUMMY SEMENTARA] Fungsi Kirim Pesan Personal Chat ke memori lokal
-  const handleSendPersonalChat = async (e) => {
+  const usersById = useMemo(() => {
+    const map = new Map();
+    allUsers.forEach((u) => map.set(u.id, u));
+    return map;
+  }, [allUsers]);
+
+  const followerIdSet = useMemo(
+    () => new Set(followersList.map((r) => r.uid)),
+    [followersList]
+  );
+
+  const followingIdSet = useMemo(
+    () => new Set(followingList.map((r) => r.uid)),
+    [followingList]
+  );
+
+  // Teman = hanya pengguna yang saling follow (mutual)
+  const mutualFriendIdSet = useMemo(() => {
+    const set = new Set();
+    followingList.forEach((r) => {
+      if (followerIdSet.has(r.uid)) set.add(r.uid);
+    });
+    return set;
+  }, [followingList, followerIdSet]);
+
+  const mutualFriendIds = useMemo(() => Array.from(mutualFriendIdSet), [mutualFriendIdSet]);
+
+  // Jumlah pengikut yang belum di-follback (untuk badge ikon notifikasi)
+  const pendingFollowBackCount = useMemo(
+    () => followersList.filter((r) => !followingIdSet.has(r.uid)).length,
+    [followersList, followingIdSet]
+  );
+
+  // Follow / Follback pengguna lain secara atomik di Firestore
+  const handleFollowAction = async (e, targetUid, label = 'pengguna', isFollback = false) => {
+    e?.stopPropagation?.();
+    if (!currentUser?.uid || !targetUid || targetUid === currentUser.uid) return;
+
+    setFollowBusyId(targetUid);
+    try {
+      await followUser(currentUser.uid, targetUid);
+      toast.success(
+        isFollback
+          ? `Berhasil follback ${label}! Sekarang kalian berteman.`
+          : `Berhasil mengikuti ${label}.`
+      );
+    } catch (err) {
+      console.error('Gagal mengikuti pengguna:', err);
+      toast.error('Gagal mengikuti pengguna. Pastikan aturan Firestore terbaru sudah di-deploy.');
+    } finally {
+      setFollowBusyId(null);
+    }
+  };
+
+  // Unfollow pengguna lain secara atomik di Firestore
+  const handleUnfollowAction = async (e, targetUid, label = 'pengguna', closeRoomAfter = false) => {
+    e?.stopPropagation?.();
+    if (!currentUser?.uid || !targetUid || targetUid === currentUser.uid) return;
+
+    setFollowBusyId(targetUid);
+    try {
+      await unfollowUser(currentUser.uid, targetUid);
+      toast.success(`Berhenti mengikuti ${label}.`);
+      if (closeRoomAfter) setActivePersonalRoom(null);
+    } catch (err) {
+      console.error('Gagal berhenti mengikuti pengguna:', err);
+      toast.error('Gagal memperbarui status mengikuti.');
+    } finally {
+      setFollowBusyId(null);
+    }
+  };
+
+  const handleSendPersonalChat = (e) => {
     e.preventDefault();
-    if (!inputPersonalChat.trim() || !activePersonalRoom || !currentUser) return;
+    if (!inputPersonalChat.trim() || !activePersonalRoom || !currentUser?.uid) return;
 
     const roomId = generatePersonalRoomId(currentUser.uid, activePersonalRoom.id);
     const messageText = inputPersonalChat.trim();
@@ -110,293 +316,708 @@ const ChatDashboardSection = ({
       uid: currentUser.uid,
       recipientUid: activePersonalRoom.id,
       username: currentUser.username || currentUser.name || 'User',
-      status: 'sent'
+      status: 'sent',
     });
     setPersonalMessages(getDummyPersonalMessages(roomId));
 
-    setTimeout(() => {
+    window.setTimeout(() => {
       personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, 50);
   };
 
-// Filter daftar teman berdasarkan input kolom pencarian
-  const filteredUsers = allUsers.filter(user => {
-    const name = (user.name || '').toLowerCase();
-    const username = (user.username || '').toLowerCase();
-    const search = searchQuery.toLowerCase();
-    return name.includes(search) || username.includes(search);
-  });
+  const trimmedQuery = searchQuery.trim().toLowerCase();
 
-  // 1. Logika Sorting otomatis: Teman yang mengirim chat belum dibaca akan naik ke paling atas list
-  const filteredAndSortedUsers = filteredUsers.sort((a, b) => {
-    const unreadA = unreadPerUser[a.id] || 0;
-    const unreadB = unreadPerUser[b.id] || 0;
-    return unreadB - unreadA;
-  });
+  // Pisahkan teman (mutual follow) & pengguna lain sesuai filter pencarian
+  const { friendUsers, otherMatchingUsers } = useMemo(() => {
+    const matchesSearch = (user) => {
+      if (!trimmedQuery) return true;
+      const name = String(user.name || '').toLowerCase();
+      const username = String(user.username || '').toLowerCase();
+      const email = String(user.email || '').toLowerCase();
+      return (
+        name.includes(trimmedQuery) ||
+        username.includes(trimmedQuery) ||
+        email.includes(trimmedQuery)
+      );
+    };
 
-  // Render Status Centang WhatsApp Style
+    const sortContacts = (list) =>
+      [...list].sort((a, b) => {
+        const unreadDiff = (unreadPerUser[b.id] || 0) - (unreadPerUser[a.id] || 0);
+        if (unreadDiff !== 0) return unreadDiff;
+        const onlineDiff =
+          Number(onlineUserIds.includes(b.id)) - Number(onlineUserIds.includes(a.id));
+        if (onlineDiff !== 0) return onlineDiff;
+        return String(a.name || a.username || '').localeCompare(
+          String(b.name || b.username || '')
+        );
+      });
+
+    const friends = [];
+    const others = [];
+    allUsers.forEach((user) => {
+      if (!matchesSearch(user)) return;
+      if (mutualFriendIdSet.has(user.id)) friends.push(user);
+      else if (trimmedQuery) others.push(user);
+    });
+
+    return {
+      friendUsers: sortContacts(friends),
+      otherMatchingUsers: sortContacts(others),
+    };
+  }, [allUsers, mutualFriendIdSet, trimmedQuery, unreadPerUser, onlineUserIds]);
+
+  const filteredGlobalMessages = useMemo(() => {
+    if (!trimmedQuery) return chatMessages;
+    return chatMessages.filter((msg) => {
+      const text = String(msg.text || '').toLowerCase();
+      const sender = String(msg.username || msg.name || '').toLowerCase();
+      return text.includes(trimmedQuery) || sender.includes(trimmedQuery);
+    });
+  }, [chatMessages, trimmedQuery]);
+
   const renderMessageStatus = (msg) => {
-    if (msg.uid !== currentUser?.uid) return null; // Status centang hanya untuk pengirim pesan
-
+    if (msg.uid !== currentUser?.uid) return null;
     const isRecipientOnline = onlineUserIds.includes(activePersonalRoom?.id);
-
     if (msg.status === 'read') {
-      // Centang 2 Ungu / Biru (Sudah dibaca)
-      return <FaCheckDouble className={`${styles.tickIcon} ${styles.tickRead}`} />;
-    } else if (isRecipientOnline) {
-      // Centang 2 Abu-abu (Penerima online tapi belum membuka room obrolan tersebut)
-      return <FaCheckDouble className={`${styles.tickIcon} ${styles.tickDelivered}`} />;
-    } else {
-      // Centang 1 Abu-abu (Penerima sedang offline total dari socket server)
-      return <FaCheck className={`${styles.tickIcon} ${styles.tickSent}`} />;
+      return <FaCheckDouble className={`${styles.tickIcon} ${styles.tickRead}`} aria-hidden="true" />;
     }
+    if (isRecipientOnline) {
+      return <FaCheckDouble className={`${styles.tickIcon} ${styles.tickDelivered}`} aria-hidden="true" />;
+    }
+    return <FaCheck className={`${styles.tickIcon} ${styles.tickSent}`} aria-hidden="true" />;
+  };
+
+  const totalFriendUnread = useMemo(
+    () =>
+      mutualFriendIds.reduce((sum, uid) => sum + (Number(unreadPerUser[uid]) || 0), 0),
+    [mutualFriendIds, unreadPerUser]
+  );
+
+  const isActiveRoomOnline = Boolean(
+    activePersonalRoom && onlineUserIds.includes(activePersonalRoom.id)
+  );
+
+  const resolveUserProfile = (uid) => {
+    const found = usersById.get(uid);
+    if (found) return found;
+    return {
+      id: uid,
+      name: 'Pengguna QuizPride',
+      username: uid.slice(0, 6),
+      photoURL: '',
+    };
+  };
+
+  const renderContactRow = (user, isMutualFriendRow) => {
+    const isOnline = onlineUserIds.includes(user.id);
+    const userUnreadCount = unreadPerUser[user.id] || 0;
+    const isBusy = followBusyId === user.id;
+    const isFollower = followerIdSet.has(user.id);
+    const isFollowing = followingIdSet.has(user.id);
+    const label = user.username || user.name || 'Pengguna';
+
+    return (
+      <div
+        key={user.id}
+        className={`${styles.contactRow} ${!isMutualFriendRow ? styles.contactRowStatic : ''}`}
+        role={isMutualFriendRow ? 'button' : undefined}
+        tabIndex={isMutualFriendRow ? 0 : undefined}
+        onClick={isMutualFriendRow ? () => setActivePersonalRoom(user) : undefined}
+        onKeyDown={
+          isMutualFriendRow
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setActivePersonalRoom(user);
+                }
+              }
+            : undefined
+        }
+      >
+        <div className={styles.avatarWrap}>
+          <button
+            type="button"
+            className={styles.avatarBtn}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (user.photoURL) setPreviewPhotoUser(user);
+            }}
+            aria-label={`Lihat foto ${label}`}
+          >
+            {user.photoURL ? (
+              <img src={user.photoURL} alt={user.name || user.username || 'Avatar'} />
+            ) : (
+              <FaCircleUser size={40} aria-hidden="true" />
+            )}
+          </button>
+          {isMutualFriendRow && (
+            <span
+              className={`${styles.onlineDot} ${isOnline ? styles.dotOnline : styles.dotOffline}`}
+            />
+          )}
+        </div>
+
+        <div className={styles.contactInfo}>
+          <div className={styles.contactNameLine}>
+            <span className={styles.contactName}>
+              {user.name || user.username || 'Siswa QuizPride'}
+            </span>
+          </div>
+          <span className={styles.contactSub}>
+            @{user.username || 'pelajar'}
+            {isMutualFriendRow
+              ? ` · ${isOnline ? 'Online' : 'Offline'}`
+              : isFollower && !isFollowing
+                ? ' · Mengikuti Anda'
+                : isFollowing && !isFollower
+                  ? ' · Menunggu follback'
+                  : ''}
+          </span>
+        </div>
+
+        <div className={styles.contactRight}>
+          {isMutualFriendRow ? (
+            userUnreadCount > 0 ? (
+              <span className={styles.unreadBadge}>{userUnreadCount}</span>
+            ) : null
+          ) : isFollower && !isFollowing ? (
+            <button
+              type="button"
+              className={styles.follbackBtn}
+              disabled={isBusy}
+              onClick={(e) => handleFollowAction(e, user.id, label, true)}
+            >
+              <FaUserCheck size={12} aria-hidden="true" />
+              <span>{isBusy ? '...' : 'Follback'}</span>
+            </button>
+          ) : isFollowing ? (
+            <button
+              type="button"
+              className={styles.followingBtn}
+              disabled={isBusy}
+              onClick={(e) => handleUnfollowAction(e, user.id, label, false)}
+            >
+              <span>{isBusy ? '...' : 'Mengikuti'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={styles.addFriendBtn}
+              disabled={isBusy}
+              onClick={(e) => handleFollowAction(e, user.id, label, false)}
+            >
+              <FaUserPlus size={12} aria-hidden="true" />
+              <span>{isBusy ? '...' : 'Ikuti'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderNotifContent = () => {
+    if (loadingFollows || loadingUsers) {
+      return (
+        <div className={styles.notifEmpty}>
+          <FaSpinner className={styles.spinAnim} aria-hidden="true" />
+          <p>Memuat aktivitas follow...</p>
+        </div>
+      );
+    }
+
+    if (followPermissionDenied) {
+      return (
+        <div className={styles.notifEmpty}>
+          <FaBell className={styles.emptyIcon} aria-hidden="true" />
+          <h4>Aturan Database Belum Aktif</h4>
+          <p>
+            Deploy ulang file firestore.rules ke proyek Firebase Anda agar data pengikut, mengikuti, dan tombol follback dapat digunakan.
+          </p>
+        </div>
+      );
+    }
+
+    if (notifTab === 'followers') {
+      if (followersList.length === 0) {
+        return (
+          <div className={styles.notifEmpty}>
+            <FaUserGroup className={styles.emptyIcon} aria-hidden="true" />
+            <h4>Belum Ada Pengikut</h4>
+            <p>Saat pengguna lain mulai mengikuti Anda, notifikasinya akan muncul di sini.</p>
+          </div>
+        );
+      }
+
+      return followersList.map((row) => {
+        const user = resolveUserProfile(row.uid);
+        const label = user.username || user.name || 'Pengguna';
+        const isMutual = followingIdSet.has(row.uid);
+        const isBusy = followBusyId === row.uid;
+
+        return (
+          <div key={row.uid} className={styles.notifRow}>
+            <div className={styles.notifAvatar}>
+              {user.photoURL ? (
+                <img src={user.photoURL} alt={user.name || user.username || 'Avatar'} />
+              ) : (
+                <FaCircleUser size={38} aria-hidden="true" />
+              )}
+            </div>
+            <div className={styles.notifInfo}>
+              <strong className={styles.notifName}>
+                {user.name || user.username || 'Pengguna QuizPride'}
+              </strong>
+              <span className={styles.notifSub}>@{user.username || 'pelajar'}</span>
+              <span className={styles.notifTime}>
+                Mengikuti · {formatFollowTimestamp(row.followedAt)}
+              </span>
+            </div>
+            <div className={styles.notifAction}>
+              {isMutual ? (
+                <span className={styles.mutualTag}>Saling Follow</span>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.follbackBtn}
+                  disabled={isBusy}
+                  onClick={(e) => handleFollowAction(e, row.uid, label, true)}
+                >
+                  <FaUserCheck size={12} aria-hidden="true" />
+                  <span>{isBusy ? '...' : 'Follback'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      });
+    }
+
+    if (followingList.length === 0) {
+      return (
+        <div className={styles.notifEmpty}>
+          <FaUserPlus className={styles.emptyIcon} aria-hidden="true" />
+          <h4>Belum Mengikuti Siapa Pun</h4>
+          <p>Cari pengguna di kolom pencarian chat untuk mulai mengikuti.</p>
+        </div>
+      );
+    }
+
+    return followingList.map((row) => {
+      const user = resolveUserProfile(row.uid);
+      const label = user.username || user.name || 'Pengguna';
+      const isMutual = followerIdSet.has(row.uid);
+      const isBusy = followBusyId === row.uid;
+
+      return (
+        <div key={row.uid} className={styles.notifRow}>
+          <div className={styles.notifAvatar}>
+            {user.photoURL ? (
+              <img src={user.photoURL} alt={user.name || user.username || 'Avatar'} />
+            ) : (
+              <FaCircleUser size={38} aria-hidden="true" />
+            )}
+          </div>
+          <div className={styles.notifInfo}>
+            <strong className={styles.notifName}>
+              {user.name || user.username || 'Pengguna QuizPride'}
+            </strong>
+            <span className={styles.notifSub}>
+              @{user.username || 'pelajar'} · {isMutual ? 'Saling Follow' : 'Menunggu follback'}
+            </span>
+            <span className={styles.notifTime}>
+              Diikuti · {formatFollowTimestamp(row.followedAt)}
+            </span>
+          </div>
+          <div className={styles.notifAction}>
+            <button
+              type="button"
+              className={styles.followingBtn}
+              disabled={isBusy}
+              onClick={(e) => handleUnfollowAction(e, row.uid, label, false)}
+            >
+              <span>{isBusy ? '...' : 'Batal'}</span>
+            </button>
+          </div>
+        </div>
+      );
+    });
   };
 
   return (
-    <div className={styles.chatResponsiveWrapper}>
-      
-      {/* 4. MODAL POP-UP PREVIEW FOTO PROFIL */}
+    <div
+      className={`${styles.chatShell} ${
+        activePersonalRoom ? styles.chatShellFullscreen : styles.chatShellInline
+      }`}
+    >
+      {/* Modal preview foto profil */}
       {previewPhotoUser && (
-        <div className={styles.photoOverlayContainer} onClick={() => setPreviewPhotoUser(null)}>
-          <div className={styles.photoModalCard} onClick={(e) => e.stopPropagation()}>
-            <header className={styles.photoModalHeader}>
-              <h4>{previewPhotoUser.username || previewPhotoUser.name || 'Profil Pengguna'}</h4>
-              <button className={styles.closePhotoBtn} onClick={() => setPreviewPhotoUser(null)}>
-                <FaXmark />
+        <div
+          className={styles.photoOverlay}
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewPhotoUser(null)}
+        >
+          <div className={styles.photoCard} onClick={(e) => e.stopPropagation()}>
+            <header className={styles.photoHeader}>
+              <h4>{previewPhotoUser.name || previewPhotoUser.username || 'Profil Pengguna'}</h4>
+              <button
+                type="button"
+                className={styles.iconCircleBtn}
+                onClick={() => setPreviewPhotoUser(null)}
+                aria-label="Tutup foto"
+              >
+                <FaXmark aria-hidden="true" />
               </button>
             </header>
-            <div className={styles.photoContentArea}>
-              <img src={previewPhotoUser.photoURL} alt="Large Avatar" />
+            <div className={styles.photoBody}>
+              <img src={previewPhotoUser.photoURL} alt="Foto profil" />
             </div>
           </div>
         </div>
       )}
 
-      {/* HEADER UTAMA RUANG OBROLAN */}
-      <header className={styles.chatCustomHeader}>
-        {activePersonalRoom ? (
-          // Jika sedang di dalam room chat personal, tombol back mengembalikan ke daftar user
-          <button type="button" className={styles.chatBackBtn} onClick={() => setActivePersonalRoom(null)}>
-            <FaArrowLeft /> Kembali ke Daftar
-          </button>
-        ) : (
-          <button type="button" className={styles.chatBackBtn} onClick={handleExitChatMode}>
-            <FaArrowLeft /> Kembali
-          </button>
-        )}
-        
-        <div className={styles.chatHeaderTitleBlock}>
-          {activePersonalRoom ? (
-            <>
-              <h3>{activePersonalRoom.username || activePersonalRoom.name || 'Siswa'}</h3>
-              <p>{onlineUserIds.includes(activePersonalRoom.id) ? '🟢 Sedang Aktif' : '⚪ Sedang Offline'}</p>
-            </>
-          ) : (
-            <>
-              <h3>Forum Diskusi & Chat</h3>
-              <p>Terhubung langsung dengan pengajar lainnya</p>
-            </>
-          )}
-        </div>
-      </header>
+      {/* Modal notifikasi Pengikut & Mengikuti (Follback) */}
+      {showNotifModal && (
+        <div
+          className={styles.photoOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Notifikasi pengikut dan mengikuti"
+          onClick={() => setShowNotifModal(false)}
+        >
+          <div className={styles.notifModalCard} onClick={(e) => e.stopPropagation()}>
+            <header className={styles.notifHeader}>
+              <h4>Notifikasi</h4>
+              <button
+                type="button"
+                className={styles.iconCircleBtn}
+                onClick={() => setShowNotifModal(false)}
+                aria-label="Tutup notifikasi"
+              >
+                <FaXmark aria-hidden="true" />
+              </button>
+            </header>
 
-      {/* NAV SUBMENU INTERNAL: GLOBAL VS PERSONAL (Sembunyikan saat masuk ke dalam obrolan personal) */}
-      {!activePersonalRoom && (
-        <div className={styles.chatSubNavTabs}>
-          <button 
-            type="button" 
-            className={`${styles.subTabButton} ${chatSubTab === 'global' ? styles.subTabActive : ''}`}
-            onClick={() => setChatSubTab('global')}
-          >
-            <FaEarthAsia /> Obrolan Global
-          </button>
-          <button 
-            type="button" 
-            className={`${styles.subTabButton} ${chatSubTab === 'personal' ? styles.subTabActive : ''}`}
-            onClick={() => setChatSubTab('personal')}
-          >
-            <FaComments /> Pesan Pribadi
-          </button>
+            <div className={styles.notifTabs} role="tablist" aria-label="Kategori notifikasi">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={notifTab === 'followers'}
+                className={`${styles.notifTabBtn} ${
+                  notifTab === 'followers' ? styles.notifTabActive : ''
+                }`}
+                onClick={() => setNotifTab('followers')}
+              >
+                <span>Pengikut ({followersList.length})</span>
+                {pendingFollowBackCount > 0 && (
+                  <span className={styles.tabCountBadge}>{pendingFollowBackCount}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={notifTab === 'following'}
+                className={`${styles.notifTabBtn} ${
+                  notifTab === 'following' ? styles.notifTabActive : ''
+                }`}
+                onClick={() => setNotifTab('following')}
+              >
+                <span>Mengikuti ({followingList.length})</span>
+              </button>
+            </div>
+
+            <div className={styles.notifListScroll}>{renderNotifContent()}</div>
+          </div>
         </div>
       )}
 
-      {/* KONTEN UTAMA BERDASARKAN SUB TAB */}
-      <div className={styles.chatMainContentBody}>
-        
-        {chatSubTab === 'global' ? (
-          /* ================= TAMPILAN GLOBAL CHAT ================= */
-          <div className={styles.globalChatLayoutContainer}>
-            <div className={styles.chatMessagesStreamArea}>
-              {chatMessages && chatMessages.length > 0 ? (
-                chatMessages.map((msg, index) => {
+      {/* HEADER ATAS (Hanya saat ruang chat personal dibuka) */}
+      {activePersonalRoom && (
+        <header className={styles.topHeader}>
+          <button
+            type="button"
+            className={styles.headerBackBtn}
+            onClick={() => setActivePersonalRoom(null)}
+            aria-label="Kembali ke daftar teman"
+          >
+            <FaArrowLeft size={16} aria-hidden="true" />
+          </button>
+
+          <div className={styles.headerUserMeta}>
+            <div className={styles.headerMiniAvatar}>
+              {activePersonalRoom.photoURL ? (
+                <img
+                  src={activePersonalRoom.photoURL}
+                  alt={activePersonalRoom.name || activePersonalRoom.username || 'Avatar'}
+                />
+              ) : (
+                <FaCircleUser size={34} aria-hidden="true" />
+              )}
+            </div>
+            <div className={styles.headerTitles}>
+              <h3 className={styles.headerTitle}>
+                {activePersonalRoom.name || activePersonalRoom.username || 'Siswa'}
+              </h3>
+              <p className={styles.headerSub}>
+                <span
+                  className={`${styles.inlineStatusDot} ${
+                    isActiveRoomOnline ? styles.dotOnline : styles.dotOffline
+                  }`}
+                />
+                <span>{isActiveRoomOnline ? 'Online' : 'Offline'}</span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className={styles.friendToggleBtn}
+            disabled={followBusyId === activePersonalRoom.id}
+            onClick={(e) =>
+              handleUnfollowAction(
+                e,
+                activePersonalRoom.id,
+                activePersonalRoom.username || activePersonalRoom.name || 'pengguna',
+                true
+              )
+            }
+            title="Berhenti mengikuti"
+            aria-label="Berhenti mengikuti"
+          >
+            <FaUserMinus size={14} aria-hidden="true" />
+          </button>
+        </header>
+      )}
+
+      {/* SEARCH BAR (dipendekkan) + IKON NOTIFIKASI + TAB TEMAN & GLOBAL */}
+      {!activePersonalRoom && (
+        <div className={styles.topControls}>
+          <div className={styles.searchRow}>
+            <div className={styles.searchWrap}>
+              <FaMagnifyingGlass className={styles.searchIcon} size={14} aria-hidden="true" />
+              <input
+                type="search"
+                className={styles.searchInput}
+                placeholder={
+                  chatSubTab === 'teman'
+                    ? 'Cari teman atau ikuti pengguna...'
+                    : 'Cari pesan di obrolan global...'
+                }
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={styles.searchClearBtn}
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                >
+                  <FaXmark size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className={styles.notifIconBtn}
+              onClick={() => setShowNotifModal(true)}
+              aria-label="Notifikasi pengikut dan mengikuti"
+              title="Pengikut & Mengikuti"
+            >
+              <FaBell size={16} aria-hidden="true" />
+              {pendingFollowBackCount > 0 && (
+                <span className={styles.notifBadge}>
+                  {pendingFollowBackCount > 99 ? '99+' : pendingFollowBackCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          <div className={styles.waTabRow} role="tablist" aria-label="Pilih ruang obrolan">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chatSubTab === 'teman'}
+              className={`${styles.waTabBtn} ${chatSubTab === 'teman' ? styles.waTabActive : ''}`}
+              onClick={() => setChatSubTab('teman')}
+            >
+              <FaUserGroup size={14} aria-hidden="true" />
+              <span>Teman</span>
+              {totalFriendUnread > 0 && (
+                <span className={styles.tabCountBadge}>{totalFriendUnread}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chatSubTab === 'global'}
+              className={`${styles.waTabBtn} ${chatSubTab === 'global' ? styles.waTabActive : ''}`}
+              onClick={() => setChatSubTab('global')}
+            >
+              <FaEarthAsia size={14} aria-hidden="true" />
+              <span>Global</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* AREA KONTEN UTAMA */}
+      <div className={styles.bodyArea}>
+        {activePersonalRoom ? (
+          /* ================= RUANG OBROLAN PERSONAL ================= */
+          <div className={styles.roomLayout}>
+            <div className={styles.messagesStream}>
+              {personalMessages.length > 0 ? (
+                personalMessages.map((msg, index) => {
                   const isSelf = msg.uid === currentUser?.uid;
                   return (
-                    <div 
-                      key={msg.id || index} 
-                      className={`${styles.messageRowItem} ${isSelf ? styles.msgRowSelf : styles.msgRowOther}`}
+                    <div
+                      key={msg.id || index}
+                      className={`${styles.msgRow} ${isSelf ? styles.msgSelf : styles.msgOther}`}
                     >
-                      {!isSelf && (
-                        <span className={styles.msgSenderName}>
-                          {msg.username || msg.name || 'Siswa'}
-                        </span>
-                      )}
-                      <div className={styles.msgBubbleCore}>
-                        <p>{msg.text}</p>
+                      <div className={styles.msgBubble}>
+                        <p className={styles.msgText}>{msg.text}</p>
+                        <div className={styles.msgMeta}>
+                          {msg.createdAt && (
+                            <span className={styles.msgTime}>{formatChatTime(msg.createdAt)}</span>
+                          )}
+                          {renderMessageStatus(msg)}
+                        </div>
                       </div>
                     </div>
                   );
                 })
               ) : (
-                <div className={styles.emptyChatPlaceholder}>
-                  <FaMessage className={styles.placeholderIcon} />
-                  <h4>Belum ada obrolan global</h4>
-                  <p>Mulai ketik pesan di bawah untuk meramaikan ruang forum bersama siswa lain.</p>
+                <div className={styles.emptyBlock}>
+                  <FaMessage className={styles.emptyIcon} aria-hidden="true" />
+                  <h4>Mulai Obrolan</h4>
+                  <p>
+                    Kirim pesan pertama ke{' '}
+                    <strong>{activePersonalRoom.name || activePersonalRoom.username}</strong>.
+                  </p>
+                </div>
+              )}
+              <div ref={personalChatEndRef} />
+            </div>
+
+            <form onSubmit={handleSendPersonalChat} className={styles.composerBar}>
+              <input
+                type="text"
+                className={styles.composerInput}
+                placeholder="Ketik pesan..."
+                value={inputPersonalChat}
+                onChange={(e) => setInputPersonalChat(e.target.value)}
+              />
+              <button type="submit" className={styles.sendBtn} aria-label="Kirim pesan">
+                <FaPaperPlane size={15} aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+        ) : chatSubTab === 'teman' ? (
+          /* ================= TAB TEMAN (HANYA SALING FOLLOW) ================= */
+          <div className={styles.contactListScroll}>
+            {loadingUsers || loadingFollows ? (
+              <div className={styles.emptyBlock}>
+                <FaSpinner className={styles.spinAnim} aria-hidden="true" />
+                <p>Memuat daftar teman...</p>
+              </div>
+            ) : (
+              <>
+                {friendUsers.length > 0 ? (
+                  friendUsers.map((user) => renderContactRow(user, true))
+                ) : !trimmedQuery ? (
+                  <div className={styles.emptyBlock}>
+                    <FaUserGroup className={styles.emptyIcon} aria-hidden="true" />
+                    <h4>
+                      {followPermissionDenied ? 'Aturan Database Belum Aktif' : 'Belum Ada Teman'}
+                    </h4>
+                    <p>
+                      {followPermissionDenied
+                        ? 'Deploy ulang file firestore.rules ke proyek Firebase Anda agar daftar pengikut, mengikuti, dan teman saling follow dapat dimuat.'
+                        : 'Cari pengguna di kolom pencarian untuk diikuti, atau ketuk ikon lonceng di samping pencarian untuk follback pengikut. Teman muncul setelah saling follow.'}
+                    </p>
+                  </div>
+                ) : null}
+
+                {trimmedQuery && otherMatchingUsers.length > 0 && (
+                  <>
+                    <div className={styles.listSectionLabel}>Pengguna Lainnya</div>
+                    {otherMatchingUsers.map((user) => renderContactRow(user, false))}
+                  </>
+                )}
+
+                {trimmedQuery && friendUsers.length === 0 && otherMatchingUsers.length === 0 && (
+                  <div className={styles.emptyBlock}>
+                    <p>Tidak ada pengguna cocok dengan &ldquo;{searchQuery}&rdquo;.</p>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : (
+          /* ================= TAB GLOBAL CHAT ================= */
+          <div className={styles.roomLayout}>
+            <div className={styles.messagesStream}>
+              {filteredGlobalMessages.length > 0 ? (
+                filteredGlobalMessages.map((msg, index) => {
+                  const isSelf = msg.uid === currentUser?.uid;
+                  return (
+                    <div
+                      key={msg.id || index}
+                      className={`${styles.msgRow} ${isSelf ? styles.msgSelf : styles.msgOther}`}
+                    >
+                      <div className={styles.msgBubble}>
+                        {!isSelf && (
+                          <span className={styles.msgSender}>
+                            {msg.name || msg.username || 'Siswa'}
+                          </span>
+                        )}
+                        <p className={styles.msgText}>{msg.text}</p>
+                        {msg.createdAt && (
+                          <div className={styles.msgMeta}>
+                            <span className={styles.msgTime}>{formatChatTime(msg.createdAt)}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className={styles.emptyBlock}>
+                  <FaEarthAsia className={styles.emptyIcon} aria-hidden="true" />
+                  <h4>{trimmedQuery ? 'Pesan tidak ditemukan' : 'Belum ada obrolan global'}</h4>
+                  <p>
+                    {trimmedQuery
+                      ? `Tidak ada pesan global cocok dengan "${searchQuery}".`
+                      : 'Tulis pesan di bawah untuk memulai diskusi bersama.'}
+                  </p>
                 </div>
               )}
               <div ref={chatEndRef} />
             </div>
 
-            <footer className={styles.whatsappFooterFixedContainer}>
-              <form 
-                onSubmit={(e) => { e.preventDefault(); handleSendChat(e); }}
-                className={styles.msgBottomInputForm}
-              >
-                <div className={styles.inputContainerStickyMobile}>
-                  <input 
-                    type="text" 
-                    placeholder="Tulis pesan diskusi di sini..." 
-                    value={inputChat}
-                    onChange={(e) => setInputChat(e.target.value)}
-                  />
-                  <button type="submit" className={styles.msgSubmitSendBtn}>
-                    <FaPaperPlane />
-                  </button>
-                </div>
-              </form>
-            </footer>
-          </div>
-        ) : (
-          /* ================= TAMPILAN PERSONAL CHAT ================= */
-          <div className={styles.personalChatLayoutContainer}>
-            {!activePersonalRoom ? (
-              /* SUB-HALAMAN A: DAFTAR KONTAK TEMAN */
-              <>
-                <div className={styles.searchUserBarContainer}>
-                  <FaMagnifyingGlass className={styles.searchIconBar} />
-                  <input 
-                    type="text" 
-                    placeholder="Cari nama teman atau username..." 
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-
-                <div className={styles.directoryUsersScrollArea}>
-                  {loadingUsers ? (
-                    <div className={styles.loadingStateBlock}>
-                      <FaMessage className={styles.spinAnimation} /> Memuat data pengguna...
-                    </div>
-                     ) : filteredAndSortedUsers.length > 0 ? (
-                filteredAndSortedUsers.map(user => {
-                  const isOnline = onlineUserIds.includes(user.id); // Deteksi apakah uid ada di list online backend
-                  const userUnreadCount = unreadPerUser[user.id] || 0;
-
-                  return (
-                    <div 
-                      key={user.id} 
-                      className={styles.userItemRowCard} 
-                      onClick={() => setActivePersonalRoom(user)} 
-                    >
-                      <div className={styles.avatarWrapperContainer}>
-                        <div 
-                          className={styles.userAvatarProfileBadge}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (user.photoURL) setPreviewPhotoUser(user);
-                          }}
-                        >
-                          {user.photoURL ? <img src={user.photoURL} alt="avatar" /> : <FaCircleUser size={36} />}
-                        </div>
-                        {/* Indikator Titik Hijau Status Online */}
-                        <span className={`${styles.onlineDotIndicator} ${isOnline ? styles.dotActive : styles.dotInactive}`} />
-                      </div>
-
-                      <div className={styles.userMainMetaDetails}>
-                        <h4>{user.username || user.name || 'Siswa QuizPride'}</h4>
-                        <p>@{user.username || 'user_forum'}</p>
-                      </div>
-
-                      {/* Notifikasi Angka Merah Pesan Belum Dibaca */}
-                      {userUnreadCount > 0 ? (
-                        <div className={styles.contactListUnreadBadge}>
-                          {userUnreadCount}
-                        </div>
-                      ) : (
-                        <FaChevronRight className={styles.chevronRightAction} />
-                      )}
-                    </div>
-                  );
-                })
-              )
-                      : (
-                    <div className={styles.emptyStateBlock}>
-                      <p>Tidak ada pengguna bernama "{searchQuery}" ditemukan.</p>
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              /* SUB-HALAMAN B: RUANG OBROLAN CHAT PERSONAL AKTIF */
-              <div className={styles.personalChatRoomContainer}>
-                <div className={styles.chatMessagesStreamArea}>
-                  {personalMessages.length > 0 ? (
-                    personalMessages.map((msg, index) => {
-                      const isSelf = msg.uid === currentUser?.uid;
-                      return (
-                        <div 
-                          key={msg.id || index} 
-                          className={`${styles.messageRowItem} ${isSelf ? styles.msgRowSelf : styles.msgRowOther}`}
-                        >
-                          <div className={styles.msgBubbleCore}>
-                            <p>{msg.text}</p>
-                            {/* Penyematan Ikon Status Centang WhatsApp */}
-                            <div className={styles.msgMetaStatusContainer}>
-                              {renderMessageStatus(msg)}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className={styles.emptyChatPlaceholder}>
-                      <FaMessage className={styles.placeholderIcon} />
-                      <h4>Mulai Obrolan</h4>
-                      <p>Kirim pesan pribadi pertama kamu ke {activePersonalRoom.username || activePersonalRoom.name || 'User'}.</p>
-                    </div>
-                  )}
-                  <div ref={personalChatEndRef} />
-                </div>
-
-                <footer className={styles.whatsappFooterFixedContainer}>
-                  <form onSubmit={handleSendPersonalChat} className={styles.msgBottomInputForm}>
-                    <div className={styles.inputContainerStickyMobile}>
-                      <input 
-                        type="text" 
-                        placeholder="Tulis pesan pribadi..." 
-                        value={inputPersonalChat}
-                        onChange={(e) => setInputPersonalChat(e.target.value)}
-                      />
-                      <button type="submit" className={styles.msgSubmitSendBtn}>
-                        <FaPaperPlane />
-                      </button>
-                    </div>
-                  </form>
-                </footer>
-              </div>
-            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSendChat(e);
+              }}
+              className={styles.composerBar}
+            >
+              <input
+                type="text"
+                className={styles.composerInput}
+                placeholder="Ketik pesan ke chat global..."
+                value={inputChat}
+                onChange={(e) => setInputChat(e.target.value)}
+              />
+              <button type="submit" className={styles.sendBtn} aria-label="Kirim pesan global">
+                <FaPaperPlane size={15} aria-hidden="true" />
+              </button>
+            </form>
           </div>
         )}
-
       </div>
     </div>
   );

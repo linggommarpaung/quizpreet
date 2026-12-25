@@ -1,45 +1,42 @@
 // client/src/components/SubNavForum.jsx
 import React from 'react';
-import { FaBookOpen, FaComments, FaRobot } from 'react-icons/fa6';
+import { FaBookOpen, FaComments } from 'react-icons/fa6';
 import styles from './SubNavForum.module.css';
 import { useSocket } from '../contexts/SocketContext';
 
 const SubNavForum = ({ activeTab, setActiveTab, disabled }) => {
   const { totalUnreadCount } = useSocket();
   return (
-    <div className={`${styles.tabNavContainer} ${disabled ? styles.navDisabled : ''}`}>
-      <button 
+    <nav
+      className={`${styles.tabNavContainer} ${disabled ? styles.navDisabled : ''}`}
+      aria-label="Navigasi materi dan chat"
+    >
+      <button
+        type="button"
         className={`${styles.tabBtn} ${activeTab === 'materi' ? styles.activeTab : ''}`}
         onClick={() => !disabled && setActiveTab('materi')}
         disabled={disabled}
+        aria-current={activeTab === 'materi' ? 'page' : undefined}
       >
-        <FaBookOpen size={18} />
-        <span>Hub Materi</span>
+        <FaBookOpen size={15} aria-hidden="true" />
+        <span>Materi</span>
       </button>
-      <button 
-        className={`${styles.tabBtn} ${activeTab === 'chat' ? styles.activeTab : ''} ${styles.relativeBtn}`} // <-- Tambah class relativeBtn
+      <button
+        type="button"
+        className={`${styles.tabBtn} ${activeTab === 'chat' ? styles.activeTab : ''} ${styles.relativeBtn}`}
         onClick={() => !disabled && setActiveTab('chat')}
         disabled={disabled}
+        aria-current={activeTab === 'chat' ? 'page' : undefined}
       >
-        <FaComments size={18} />
-        <span>Chat Global</span>
-        
-        {/* BULATAN MERAH NOTIFIKASI */}
+        <FaComments size={15} aria-hidden="true" />
+        <span>Chat</span>
         {totalUnreadCount > 0 && (
           <span className={styles.globalRedBadgeNotif}>
             {totalUnreadCount}
           </span>
         )}
       </button>
-      <button 
-        className={`${styles.tabBtn} ${activeTab === 'ai' ? styles.activeTab : ''}`}
-        onClick={() => !disabled && setActiveTab('ai')}
-        disabled={disabled}
-      >
-        <FaRobot size={18} />
-        <span>AI Tutor</span>
-      </button>
-    </div>
+    </nav>
   );
 };
 

@@ -2,23 +2,25 @@
 /* Shell layout utama + dock navigasi bawah melayang bergaya liquid glass iPhone */
 
 .qpDashboardContainer {
-    --ml-glass-bg: rgba(255, 255, 255, 0.6);
-    --ml-glass-border: rgba(255, 255, 255, 0.82);
+    --ml-glass-bg: rgba(255, 255, 255, 0.52);
+    --ml-glass-border: rgba(255, 255, 255, 0.78);
     --ml-glass-outer-ring: rgba(148, 163, 184, 0.22);
-    --ml-glass-pill: linear-gradient(180deg, rgba(224, 242, 254, 0.92) 0%, rgba(219, 234, 254, 0.78) 100%);
+    --ml-glass-pill: linear-gradient(180deg, rgba(224, 242, 254, 0.9) 0%, rgba(219, 234, 254, 0.74) 100%);
     --ml-glass-pill-border: rgba(147, 197, 253, 0.45);
     --ml-glass-shadow: 0 14px 36px -12px rgba(15, 23, 42, 0.18), 0 4px 14px -4px rgba(29, 144, 245, 0.1);
 
-    display: flex;
-    flex-direction: column;
-    min-height: 100vh;
+    position: relative;
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
     background-color: var(--background-color);
     font-family: var(--font-sans);
     transition: background-color 0.25s ease;
 }
 
 :global([data-theme='dark']) .qpDashboardContainer {
-    --ml-glass-bg: rgba(15, 27, 49, 0.62);
+    --ml-glass-bg: rgba(15, 27, 49, 0.55);
     --ml-glass-border: rgba(255, 255, 255, 0.14);
     --ml-glass-outer-ring: rgba(2, 6, 23, 0.45);
     --ml-glass-pill: linear-gradient(180deg, rgba(56, 189, 248, 0.24) 0%, rgba(37, 99, 235, 0.2) 100%);
@@ -26,18 +28,20 @@
     --ml-glass-shadow: 0 18px 40px -12px rgba(2, 6, 23, 0.72), 0 4px 14px -4px rgba(56, 189, 248, 0.12);
 }
 
-/* ==================== AREA KONTEN UTAMA ==================== */
+/* ==================== AREA KONTEN UTAMA (FULL VIEW SAMPAI BAWAH) ==================== */
 .mainContent {
-    position: relative;
-    flex-grow: 1;
+    position: absolute;
+    inset: 0;
     width: 100%;
-    min-height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
 }
 
 .pageStage {
     position: relative;
     width: 100%;
-    min-height: 100vh;
+    min-height: 100%;
     animation: pageGlideIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -72,7 +76,7 @@
     50% { opacity: 0.95; transform: scale(1.15); }
 }
 
-/* ==================== FLOATING GLASS BOTTOM DOCK ==================== */
+/* ==================== FLOATING TRANSPARENT GLASS BOTTOM DOCK ==================== */
 .navContainerFixed {
     position: fixed;
     bottom: max(12px, env(safe-area-inset-bottom));
@@ -82,8 +86,10 @@
     justify-content: center;
     align-items: center;
     padding: 0 12px;
+    background: transparent;
+    border-top: none;
     pointer-events: none;
-    z-index: 1000;
+    z-index: 900;
 }
 
 .qpBottomNavFloating {

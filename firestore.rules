@@ -35,14 +35,89 @@ service cloud.firestore {
       // Admin dapat menghapus pengguna mana pun, dan pengguna dapat menghapus akun miliknya sendiri.
       allow delete: if isAdmin() || isOwner(userId);
 
-      // Admin dapat memperbarui pengguna mana pun. Pengguna hanya dapat memperbarui data mereka sendiri tanpa mengubah/menaikkan peran mereka.
+      // Admin dapat memperbarui pengguna mana pun.
+      // Pemilik dapat memperbarui data sendiri, KECUALI mengubah role atau memanipulasi angka likes.
+      // Pengguna login lain HANYA boleh mengubah field `likes` (int) sebesar +1 atau -1 pada profil orang lain,
+      // wajib bersamaan dengan membuat/menghapus dokumen bukti `likedBy/{request.auth.uid}` dalam satu batch/transaksi.
       allow update: if isAdmin() || (
         isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['likes'])
         && (
           ('role' in resource.data && request.resource.data.role == resource.data.role)
           || (!('role' in resource.data) && (!('role' in request.resource.data) || request.resource.data.role in ['regular', 'user']))
         )
+      ) || (
+        isSignedIn()
+        && request.auth.uid != userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+        && request.resource.data.likes is int
+        && request.resource.data.likes >= 0
+        && (
+          (request.resource.data.likes == resource.data.get('likes', 0) + 1
+            && !exists(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid)))
+          || (resource.data.get('likes', 0) > 0
+            && request.resource.data.likes == resource.data.get('likes', 0) - 1
+            && exists(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid)))
+        )
       );
+
+      // Subkoleksi bukti like: setiap pengguna hanya bisa membuat/menghapus bukti atas UID sendiri pada profil orang lain
+      match /likedBy/{likerUid} {
+        allow get: if isSignedIn() && (request.auth.uid == likerUid || isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isSignedIn()
+          && request.auth.uid == likerUid
+          && request.auth.uid != userId
+          && request.resource.data.keys().hasOnly(['createdAt']);
+        allow delete: if isSignedIn()
+          && request.auth.uid == likerUid
+          && request.auth.uid != userId;
+        allow update: if false;
+      }
+
+      // Subkoleksi pengikut (followers): hanya dua pengguna yang saling berhubungan (atau admin) yang dapat mengubah relasi ini.
+      // Dokumen ID = UID pengikut, isi = { uid: followerUid, followedAt: timestamp }.
+      match /followers/{followerUid} {
+        allow get: if isSignedIn() && (isOwner(userId) || request.auth.uid == followerUid || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isSignedIn()
+          && request.auth.uid == followerUid
+          && request.auth.uid != userId
+          && request.resource.data.keys().hasAll(['uid', 'followedAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'followedAt'])
+          && request.resource.data.uid is string
+          && request.resource.data.uid == followerUid
+          && request.resource.data.followedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId));
+        allow delete: if isSignedIn()
+          && followerUid != userId
+          && (request.auth.uid == followerUid || request.auth.uid == userId)
+          && !existsAfter(/databases/$(database)/documents/users/$(followerUid)/following/$(userId));
+        allow update: if false;
+      }
+
+      // Subkoleksi mengikuti (following): hanya dua pengguna yang saling berhubungan (atau admin) yang dapat mengubah relasi ini.
+      // Dokumen ID = UID yang diikuti, isi = { uid: targetUid, followedAt: timestamp }.
+      match /following/{targetUid} {
+        allow get: if isSignedIn() && (isOwner(userId) || request.auth.uid == targetUid || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isSignedIn()
+          && isOwner(userId)
+          && request.auth.uid != targetUid
+          && request.resource.data.keys().hasAll(['uid', 'followedAt'])
+          && request.resource.data.keys().hasOnly(['uid', 'followedAt'])
+          && request.resource.data.uid is string
+          && request.resource.data.uid == targetUid
+          && request.resource.data.followedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId));
+        allow delete: if isSignedIn()
+          && userId != targetUid
+          && (request.auth.uid == userId || request.auth.uid == targetUid)
+          && !existsAfter(/databases/$(database)/documents/users/$(targetUid)/followers/$(userId));
+        allow update: if false;
+      }
     }
 
     // Aturan untuk koleksi kuis
