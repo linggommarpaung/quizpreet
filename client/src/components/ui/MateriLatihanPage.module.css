@@ -581,26 +581,111 @@
 
 /* ==================== RESULT / SUMMARY SCREEN ==================== */
 .resultCard {
-  background-color: var(--card-bg);
-  border: 1px solid var(--border-color);
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary-color) 7%, var(--card-bg)) 0%,
+    var(--card-bg) 56%
+  );
+  border: 1px solid color-mix(in srgb, var(--primary-color) 24%, var(--border-color));
   border-radius: var(--radius-xl);
-  padding: 28px 20px;
-  box-shadow: var(--shadow-card);
+  padding: 28px 20px 24px;
+  box-shadow: 0 22px 46px -28px rgba(15, 23, 42, 0.35), var(--shadow-card);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  animation: cardEnter 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: cardEnter 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tier_gold {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #16a34a 11%, var(--card-bg)) 0%,
+    var(--card-bg) 58%
+  );
+  border-color: color-mix(in srgb, #16a34a 32%, var(--border-color));
+}
+
+.tier_amber {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, #f59e0b 11%, var(--card-bg)) 0%,
+    var(--card-bg) 58%
+  );
+  border-color: color-mix(in srgb, #f59e0b 32%, var(--border-color));
+}
+
+.resultGlow {
+  position: absolute;
+  top: -88px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 300px;
+  height: 210px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(29, 144, 245, 0.24) 0%, transparent 72%);
+  pointer-events: none;
+}
+
+.tier_gold .resultGlow {
+  background: radial-gradient(circle, rgba(34, 197, 94, 0.28) 0%, transparent 72%);
+}
+
+.tier_amber .resultGlow {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.26) 0%, transparent 72%);
+}
+
+.tierBadge {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background-color: color-mix(in srgb, var(--primary-color) 14%, var(--card-bg));
+  color: var(--primary-color);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 26%, transparent);
+}
+
+.tier_gold .tierBadge {
+  background-color: color-mix(in srgb, #16a34a 15%, var(--card-bg));
+  color: #16a34a;
+  border-color: color-mix(in srgb, #16a34a 30%, transparent);
+}
+
+.tier_amber .tierBadge {
+  background-color: color-mix(in srgb, #d97706 15%, var(--card-bg));
+  color: #d97706;
+  border-color: color-mix(in srgb, #d97706 30%, transparent);
 }
 
 .ringWrap {
   position: relative;
-  width: 148px;
-  height: 148px;
+  z-index: 1;
+  width: 152px;
+  height: 152px;
   display: flex;
   align-items: center;
   justify-content: center;
+  filter: drop-shadow(0 12px 24px rgba(29, 144, 245, 0.16));
+}
+
+.tier_gold .ringWrap {
+  filter: drop-shadow(0 12px 24px rgba(22, 163, 74, 0.22));
+}
+
+.tier_amber .ringWrap {
+  filter: drop-shadow(0 12px 24px rgba(245, 158, 11, 0.2));
 }
 
 .ringSvg {
@@ -610,14 +695,14 @@
 }
 
 .ringTrack {
-  fill: none;
+  fill: var(--card-bg);
   stroke: var(--border-color);
-  stroke-width: 10;
+  stroke-width: 11;
 }
 
 .ringProgress {
   fill: none;
-  stroke-width: 10;
+  stroke-width: 11;
   stroke-linecap: round;
   transition: stroke-dashoffset 0.9s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -633,22 +718,25 @@
 }
 
 .ringValue {
-  font-size: 2rem;
+  font-size: 2.05rem;
   font-weight: 800;
   line-height: 1;
   color: var(--text-color);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .ringCaption {
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.7rem;
+  font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
   color: var(--text-color-muted);
 }
 
 .resultHeadline {
+  position: relative;
+  z-index: 1;
   margin: 0;
   font-size: clamp(1.35rem, 3.2vw, 1.75rem);
   font-weight: 800;
@@ -657,6 +745,8 @@
 }
 
 .resultSubtext {
+  position: relative;
+  z-index: 1;
   margin: 0;
   max-width: 440px;
   font-size: 0.92rem;
@@ -665,6 +755,8 @@
 }
 
 .statsGrid {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
@@ -683,6 +775,16 @@
   gap: 4px;
 }
 
+.statTileCorrect {
+  background-color: color-mix(in srgb, var(--success-color) 8%, var(--background-color));
+  border-color: color-mix(in srgb, var(--success-color) 26%, var(--border-color));
+}
+
+.statTileWrong {
+  background-color: color-mix(in srgb, var(--danger-color) 7%, var(--background-color));
+  border-color: color-mix(in srgb, var(--danger-color) 24%, var(--border-color));
+}
+
 .statIcon {
   font-size: 1.05rem;
 }
@@ -695,18 +797,53 @@
 }
 
 .statLabel {
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--text-color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.shareHeroBtn {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 360px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 13px 20px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, #1d90f5 0%, #0ea5e9 55%, #16a34a 100%);
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 800;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: 0 12px 24px -10px rgba(29, 144, 245, 0.55);
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+
+.shareHeroBtn:hover {
+  filter: brightness(1.04);
+  transform: translateY(-1px);
+}
+
+.shareHeroBtn:active {
+  transform: translateY(0);
 }
 
 .resultActions {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
   width: 100%;
-  margin-top: 6px;
+  margin-top: 2px;
 }
 
 /* ==================== REVIEW SECTION ==================== */

@@ -6,6 +6,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { FaArrowLeft, FaPlus, FaPenToSquare, FaTrashCan, FaPhotoFilm } from 'react-icons/fa6';
+import { getAdminLevelLabel } from '../../constants/learningLevel';
 import {
   fetchBabInfo,
   fetchMateriInBab,
@@ -65,6 +66,7 @@ const MateriSubjectPage = () => {
         konten: item.konten || '',
         status: nextStatus,
         index: item.index ?? 0,
+        tingkat: item.tingkat,
       });
       setMateriList((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, status: nextStatus } : m))
@@ -170,11 +172,12 @@ const MateriSubjectPage = () => {
                       <div className={styles.primaryCell}>
                         <span className={styles.cellMain}>{item.judul}</span>
                         <span className={styles.contentPreview}>{item.konten}</span>
-                        {Array.isArray(item.latihanSoal) && item.latihanSoal.length > 0 && (
-                          <span className={styles.pathMeta}>
-                            {item.latihanSoal.length} soal latihan
-                          </span>
-                        )}
+                        <span className={styles.pathMeta}>
+                          {getAdminLevelLabel(item.tingkat)}
+                          {Array.isArray(item.latihanSoal) && item.latihanSoal.length > 0
+                            ? ` · ${item.latihanSoal.length} soal latihan`
+                            : ''}
+                        </span>
                       </div>
                     </td>
                     <td>

@@ -1,13 +1,14 @@
 // client/src/services/followService.js
-// Layanan follow/unfollow atomik menggunakan subkoleksi:
+// Layanan follow/unfollow atomik menggunakan subkoleksi + counter publik:
 // - users/{uid}/following/{targetUid} -> { uid: targetUid, followedAt: serverTimestamp() }
 // - users/{targetUid}/followers/{uid} -> { uid: uid, followedAt: serverTimestamp() }
+// - users/{uid}.followingCount & users/{targetUid}.followersCount (int)
 
-import { doc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, writeBatch, serverTimestamp, increment } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
 
 /**
- * Mengikuti pengguna lain secara atomik (menulis kedua sisi dalam satu batch).
+ * Mengikuti pengguna lain secara atomik (menulis kedua sisi + menambah counter dalam satu batch).
  */
 export const followUser = async (currentUid, targetUid) => {
   if (!currentUid || !targetUid || currentUid === targetUid) {
@@ -17,6 +18,8 @@ export const followUser = async (currentUid, targetUid) => {
   const batch = writeBatch(db);
   const myFollowingRef = doc(db, 'users', currentUid, 'following', targetUid);
   const targetFollowerRef = doc(db, 'users', targetUid, 'followers', currentUid);
+  const myUserRef = doc(db, 'users', currentUid);
+  const targetUserRef = doc(db, 'users', targetUid);
 
   batch.set(myFollowingRef, {
     uid: targetUid,
@@ -26,17 +29,26 @@ export const followUser = async (currentUid, targetUid) => {
     uid: currentUid,
     followedAt: serverTimestamp(),
   });
+  batch.update(myUserRef, { followingCount: increment(1) });
+  batch.update(targetUserRef, { followersCount: increment(1) });
 
   await batch.commit();
 };
 
 /**
- * Berhenti mengikuti pengguna lain secara atomik (menghapus kedua sisi dalam satu batch).
+ * Berhenti mengikuti pengguna lain secara atomik (menghapus kedua sisi + mengurangi counter jika > 0 dalam satu batch).
  */
 export const unfollowUser = async (currentUid, targetUid) => {
   if (!currentUid || !targetUid || currentUid === targetUid) {
     throw new Error('ID pengguna tidak valid untuk unfollow.');
   }
+
+  const myUserRef = doc(db, 'users', currentUid);
+  const targetUserRef = doc(db, 'users', targetUid);
+  const [myUserSnap, targetUserSnap] = await Promise.all([
+    getDoc(myUserRef),
+    getDoc(targetUserRef),
+  ]);
 
   const batch = writeBatch(db);
   const myFollowingRef = doc(db, 'users', currentUid, 'following', targetUid);
@@ -44,6 +56,12 @@ export const unfollowUser = async (currentUid, targetUid) => {
 
   batch.delete(myFollowingRef);
   batch.delete(targetFollowerRef);
+  if ((myUserSnap.data()?.followingCount || 0) > 0) {
+    batch.update(myUserRef, { followingCount: increment(-1) });
+  }
+  if ((targetUserSnap.data()?.followersCount || 0) > 0) {
+    batch.update(targetUserRef, { followersCount: increment(-1) });
+  }
 
   await batch.commit();
 };
@@ -56,12 +74,25 @@ export const removeFollower = async (currentUid, followerUid) => {
     throw new Error('ID pengguna tidak valid untuk menghapus pengikut.');
   }
 
+  const myUserRef = doc(db, 'users', currentUid);
+  const otherUserRef = doc(db, 'users', followerUid);
+  const [myUserSnap, otherUserSnap] = await Promise.all([
+    getDoc(myUserRef),
+    getDoc(otherUserRef),
+  ]);
+
   const batch = writeBatch(db);
   const myFollowerRef = doc(db, 'users', currentUid, 'followers', followerUid);
   const otherFollowingRef = doc(db, 'users', followerUid, 'following', currentUid);
 
   batch.delete(myFollowerRef);
   batch.delete(otherFollowingRef);
+  if ((myUserSnap.data()?.followersCount || 0) > 0) {
+    batch.update(myUserRef, { followersCount: increment(-1) });
+  }
+  if ((otherUserSnap.data()?.followingCount || 0) > 0) {
+    batch.update(otherUserRef, { followingCount: increment(-1) });
+  }
 
   await batch.commit();
 };

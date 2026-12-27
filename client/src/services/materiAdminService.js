@@ -24,6 +24,7 @@ import {
   deleteObject,
 } from 'firebase/storage';
 import { db, storage } from '../config/firebaseConfig';
+import { matchesLearningLevel, normalizeAdminLevel } from '../constants/learningLevel';
 
 export const DEFAULT_MAPEL_LIST = [
   { id: 'MTK', nama: 'Matematika' },
@@ -207,14 +208,16 @@ export const fetchMateriInBab = async (mapelId, babId) => {
   }
 };
 
-// Ambil seluruh materi aktif (tayang) untuk sisi user dalam satu bab
-export const fetchActiveMateriInBab = async (mapelId, babId) => {
+// Ambil seluruh materi aktif (tayang) untuk sisi user dalam satu bab (opsional filter jalur belajar)
+export const fetchActiveMateriInBab = async (mapelId, babId, level = null) => {
   const allItems = await fetchMateriInBab(mapelId, babId);
-  return allItems.filter(isMateriActive);
+  return allItems.filter(
+    (item) => isMateriActive(item) && (!level || matchesLearningLevel(item.tingkat, level))
+  );
 };
 
 // Ringkasan statistik materi real-time untuk kartu & grafik Admin Dashboard
-export const fetchMateriSummaryStats = async () => {
+export const fetchMateriSummaryStats = async (level = null) => {
   const snap = await getDocs(collection(db, 'materi'));
   const mapelDocs = snap.docs.map((docSnap) => ({
     id: docSnap.id,
@@ -235,8 +238,14 @@ export const fetchMateriSummaryStats = async () => {
             let aktif = 0;
             let draft = 0;
             mSnap.forEach((mDoc) => {
-              if (isMateriActive(mDoc.data())) aktif += 1;
-              else draft += 1;
+              const mData = mDoc.data();
+              if (isMateriActive(mData)) {
+                if (!level || matchesLearningLevel(mData?.tingkat, level)) {
+                  aktif += 1;
+                }
+              } else {
+                draft += 1;
+              }
             });
             return { total: mSnap.size, aktif, draft };
           } catch {
@@ -276,8 +285,8 @@ export const fetchMateriSummaryStats = async () => {
 };
 
 // Ambil daftar mapel lengkap untuk tampilan user beserta jumlah bab & materi aktif
-export const fetchMapelWithCountsForUser = async () => {
-  const summary = await fetchMateriSummaryStats();
+export const fetchMapelWithCountsForUser = async (level = null) => {
+  const summary = await fetchMateriSummaryStats(level);
   const byId = new Map(summary.perMapel.map((m) => [m.mapelId, m]));
 
   const merged = DEFAULT_MAPEL_LIST.map((def, orderIdx) => {
@@ -316,7 +325,7 @@ export const fetchMapelWithCountsForUser = async () => {
 };
 
 // Ambil daftar bab untuk 1 mapel beserta jumlah materi aktif di dalam tiap bab
-export const fetchBabListWithMateriCount = async (mapelId) => {
+export const fetchBabListWithMateriCount = async (mapelId, level = null) => {
   const mapelRef = doc(db, 'materi', mapelId);
   const mapelSnap = await getDoc(mapelRef);
   if (!mapelSnap.exists()) return [];
@@ -329,7 +338,7 @@ export const fetchBabListWithMateriCount = async (mapelId) => {
   const enriched = await Promise.all(
     babList.map(async (bab) => {
       try {
-        const items = await fetchActiveMateriInBab(mapelId, bab.id);
+        const items = await fetchActiveMateriInBab(mapelId, bab.id, level);
         return {
           mapelId,
           mapelNama: data.nama || getMapelLabel(mapelId),
@@ -391,7 +400,7 @@ export const normalizeLatihanSoal = (rawList) => {
 export const createMateri = async (
   mapelId,
   babId,
-  { judul, konten, status, index, latihanSoal }
+  { judul, konten, status, index, tingkat, latihanSoal }
 ) => {
   const colRef = collection(db, 'materi', mapelId, babId);
   const payload = {
@@ -400,6 +409,7 @@ export const createMateri = async (
     konten: konten.trim(),
     status: status || 'Aktif',
     index: Math.max(0, Math.floor(Number(index) || 0)),
+    tingkat: normalizeAdminLevel(tingkat),
     latihanSoal: normalizeLatihanSoal(latihanSoal),
   };
   const createdRef = await addDoc(colRef, payload);
@@ -411,7 +421,7 @@ export const updateMateri = async (
   mapelId,
   babId,
   materiId,
-  { judul, konten, status, index, latihanSoal }
+  { judul, konten, status, index, tingkat, latihanSoal }
 ) => {
   const ref = doc(db, 'materi', mapelId, babId, materiId);
   const payload = {
@@ -420,6 +430,9 @@ export const updateMateri = async (
     status: status || 'Aktif',
     index: Math.max(0, Math.floor(Number(index) || 0)),
   };
+  if (tingkat !== undefined) {
+    payload.tingkat = normalizeAdminLevel(tingkat);
+  }
   if (latihanSoal !== undefined) {
     payload.latihanSoal = normalizeLatihanSoal(latihanSoal);
   }

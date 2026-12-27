@@ -17,6 +17,10 @@ import {
 import RichMathContent from '../../components/ui/RichMathContent';
 import LatihanEditorTab from '../../components/admin/LatihanEditorTab';
 import {
+  ADMIN_LEVEL_OPTIONS,
+  normalizeAdminLevel,
+} from '../../constants/learningLevel';
+import {
   fetchBabInfo,
   fetchMateriInBab,
   fetchSingleMateri,
@@ -54,6 +58,7 @@ const MateriEditorPage = () => {
   const [judul, setJudul] = useState('');
   const [konten, setKonten] = useState('');
   const [status, setStatus] = useState('Aktif');
+  const [tingkat, setTingkat] = useState('semua');
   const [index, setIndex] = useState(location.state?.suggestedIndex ?? 1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -89,6 +94,7 @@ const MateriEditorPage = () => {
             setJudul(existing.judul || '');
             setKonten(existing.konten || '');
             setStatus(existing.status || 'Aktif');
+            setTingkat(normalizeAdminLevel(existing.tingkat));
             setIndex(existing.index ?? 1);
             setLatihanSoal(Array.isArray(existing.latihanSoal) ? existing.latihanSoal : []);
           }
@@ -159,6 +165,7 @@ const MateriEditorPage = () => {
           konten,
           status,
           index,
+          tingkat,
           latihanSoal,
         });
         toast.success('Materi berhasil diperbarui di Firestore.');
@@ -168,6 +175,7 @@ const MateriEditorPage = () => {
           konten,
           status,
           index,
+          tingkat,
           latihanSoal,
         });
         toast.success('Materi baru berhasil diupload ke Firestore.');
@@ -370,6 +378,25 @@ const MateriEditorPage = () => {
           </div>
 
           <div className={styles.fieldRow}>
+            <div className={styles.field}>
+              <label htmlFor="editor-tingkat" className={styles.label}>
+                Kategori Jalur Belajar
+              </label>
+              <select
+                id="editor-tingkat"
+                className={styles.select}
+                value={tingkat}
+                onChange={(e) => setTingkat(e.target.value)}
+                disabled={saving}
+              >
+                {ADMIN_LEVEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className={styles.field}>
               <label htmlFor="editor-status" className={styles.label}>
                 Status

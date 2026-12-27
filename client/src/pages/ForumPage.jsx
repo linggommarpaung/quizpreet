@@ -1,23 +1,20 @@
 // client/src/pages/ForumPage.jsx
-// Hub Materi & Chat Global untuk pengguna.
-// Tab Materi terhubung langsung ke Firestore: materi/{mapelId}/{babId}/{uid}
-// dan menampilkan isi konten HTML secara aman serta rapi melalui HtmlMateriViewer.
+// Halaman Belajar / Pustaka Materi langsung tanpa tab navigasi atas.
+// Terhubung ke Firestore: materi/{mapelId}/{babId}/{uid}
 
-import React, { useState, useEffect, useRef } from 'react';
-import { useOutletContext, useLocation, useNavigate } from 'react-router-dom';
-import { toast } from 'react-hot-toast';
-import { useAuth } from '../contexts/AuthContext';
-import { useSocket } from '../contexts/SocketContext';
-import SubNavForum from '../components/SubNavForum';
+import React, { useState, useEffect } from 'react';
+import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import ChapterList from '../components/ui/ChapterList';
 import MateriInBabList from '../components/ui/MateriInBabList';
 import HtmlMateriViewer from '../components/ui/HtmlMateriViewer';
 import MateriLatihanPage from '../components/ui/MateriLatihanPage';
-import ChatDashboardSection from '../components/ui/ChatDashboardSection';
+import ConfirmExitModal from '../components/ui/ConfirmExitModal';
+import { useAuth } from '../contexts/AuthContext';
 import {
-  getDummyGlobalChats,
-  addDummyGlobalChat,
-} from '../data/dummyData';
+  LEARNING_LEVELS,
+  getLevelMeta,
+  resolveUserLearningLevel,
+} from '../constants/learningLevel';
 import {
   fetchMapelWithCountsForUser,
   fetchBabListWithMateriCount,
@@ -35,6 +32,7 @@ import {
   FaFont,
   FaBookOpen,
   FaSpinner,
+  FaLayerGroup,
 } from 'react-icons/fa6';
 
 const getSubjectIcon = (mapelId) => {
@@ -48,37 +46,55 @@ const getSubjectIcon = (mapelId) => {
 };
 
 const ForumPage = () => {
-  const outletContext = useOutletContext() || {};
-  const { setHideBottomNav } = outletContext;
+  const { currentUser, updateLearningLevel } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const { onlineUserIds } = useSocket();
-  const { currentUser } = useAuth();
+  const outletContext = useOutletContext();
+  const setExitGuard = outletContext?.setExitGuard;
 
-  const [activeTab, setActiveTab] = useState(() =>
-    location.state?.openTab === 'chat' ? 'chat' : 'materi'
-  );
-  const [initialChatUserId, setInitialChatUserId] = useState(
-    () => location.state?.openChatUserId || null
-  );
+  const activeLevel = resolveUserLearningLevel(currentUser);
+  const activeLevelMeta = getLevelMeta(activeLevel);
+
   // 0 = Daftar Mapel, 1 = Daftar Bab, 2 = Daftar Materi di Bab, 3 = Baca Materi HTML, 4 = Latihan Soal
   const [viewLevel, setViewLevel] = useState(0);
+  const [exitModal, setExitModal] = useState(null); // { title, message, onConfirm }
+  const [latihanFinished, setLatihanFinished] = useState(false);
 
-  // Sinkronkan state navigasi masuk (mis. kembali dari halaman Profil atau tombol Chat di Leaderboard)
+  // Pasang konfirmasi keluar saat user berpindah tab bawah ketika sedang di dalam menu Belajar
+  useEffect(() => {
+    if (typeof setExitGuard !== 'function') return undefined;
+    if (viewLevel === 4 && latihanFinished) {
+      setExitGuard(null);
+      return () => setExitGuard(null);
+    }
+    if (viewLevel >= 1) {
+      setExitGuard({
+        enabled: true,
+        title: viewLevel === 4 ? 'Keluar dari Latihan Soal?' : viewLevel === 3 ? 'Keluar dari Materi?' : 'Keluar dari Belajar?',
+        message:
+          viewLevel === 4
+            ? 'Progres latihan soal Anda belum disimpan jika keluar sekarang.'
+            : viewLevel === 3
+              ? 'Anda sedang membaca materi. Yakin ingin keluar sekarang?'
+              : 'Anda sedang berada di dalam menu Belajar. Yakin ingin keluar sekarang?',
+      });
+    } else {
+      setExitGuard(null);
+    }
+    return () => setExitGuard(null);
+  }, [viewLevel, latihanFinished, setExitGuard]);
+
+  // Jika ada tautan lama mengarah ke tab chat, alihkan langsung ke halaman /chat baru
   useEffect(() => {
     const incomingTab = location.state?.openTab;
     const incomingChatUid = location.state?.openChatUserId;
-    if (incomingTab === 'chat') {
-      setActiveTab('chat');
-      setViewLevel(0);
+    if (incomingTab === 'chat' || incomingChatUid) {
+      navigate('/chat', {
+        replace: true,
+        state: incomingChatUid ? { openChatUserId: incomingChatUid } : null,
+      });
     }
-    if (incomingChatUid) {
-      setInitialChatUserId(incomingChatUid);
-    }
-    if (incomingTab || incomingChatUid) {
-      navigate(location.pathname, { replace: true, state: null });
-    }
-  }, [location.state, location.pathname, navigate]);
+  }, [location.state, navigate]);
 
   // State Mapel (Level 0)
   const [subjects, setSubjects] = useState([]);
@@ -101,19 +117,14 @@ const ForumPage = () => {
   const [selectedMateri, setSelectedMateri] = useState(null);
   const [mediaList, setMediaList] = useState([]);
 
-  // State Chat Global (tetap dummy lokal sesuai konfigurasi sebelumnya)
-  const [chatMessages, setChatMessages] = useState([]);
-  const [inputChat, setInputChat] = useState('');
-  const chatEndRef = useRef(null);
-
-  // Muat daftar mapel beserta jumlah bab & materi aktif dari Firestore
+  // Muat daftar mapel beserta jumlah bab & materi aktif sesuai jalur belajar pengguna
   useEffect(() => {
     let active = true;
     const loadSubjects = async () => {
       setLoadingSubjects(true);
       setSubjectsError('');
       try {
-        const list = await fetchMapelWithCountsForUser();
+        const list = await fetchMapelWithCountsForUser(activeLevel);
         if (!active) return;
         setSubjects(list);
       } catch (error) {
@@ -129,48 +140,13 @@ const ForumPage = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeLevel]);
 
-  // Muat daftar chat global sementara saat tab chat aktif
-  useEffect(() => {
-    if (activeTab !== 'chat') return;
-    setChatMessages(getDummyGlobalChats());
-  }, [activeTab]);
-
-  useEffect(() => {
-    if (chatEndRef.current) {
-      chatEndRef.current.scrollIntoView({ behavior: 'smooth' });
+  const handleChangeLevel = (nextLevel) => {
+    if (nextLevel === activeLevel) return;
+    if (typeof updateLearningLevel === 'function') {
+      updateLearningLevel(nextLevel);
     }
-  }, [chatMessages, activeTab]);
-
-  const handleTabChange = (nextTab) => {
-    setActiveTab(nextTab);
-  };
-
-  useEffect(() => {
-    if (!setHideBottomNav) return undefined;
-    setHideBottomNav(activeTab === 'chat');
-    return () => setHideBottomNav(false);
-  }, [activeTab, setHideBottomNav]);
-
-  const handleSendChat = async (e) => {
-    e.preventDefault();
-    if (!inputChat.trim()) return;
-
-    if (!currentUser?.uid) {
-      toast.error('Kamu harus login terlebih dahulu untuk mengirim pesan!');
-      return;
-    }
-
-    const msgData = {
-      text: inputChat.trim(),
-      uid: currentUser.uid,
-      username: currentUser?.username || currentUser?.name || 'user',
-    };
-
-    setInputChat('');
-    addDummyGlobalChat(msgData);
-    setChatMessages(getDummyGlobalChats());
   };
 
   const handleSelectSubject = async (sub) => {
@@ -183,7 +159,7 @@ const ForumPage = () => {
     setLoadingChapters(true);
 
     try {
-      const list = await fetchBabListWithMateriCount(sub.mapelId);
+      const list = await fetchBabListWithMateriCount(sub.mapelId, activeLevel);
       setChapters(list);
     } catch (error) {
       console.error('Gagal memuat daftar bab:', error);
@@ -214,7 +190,7 @@ const ForumPage = () => {
 
     try {
       const [items, babMedia] = await Promise.all([
-        fetchActiveMateriInBab(selectedSubject.mapelId, bab.id),
+        fetchActiveMateriInBab(selectedSubject.mapelId, bab.id, activeLevel),
         fetchMediaInBab(selectedSubject.mapelId, bab.id).catch(() => []),
       ]);
       setMateriList(items);
@@ -241,21 +217,38 @@ const ForumPage = () => {
   };
 
   const handleBackFromReader = () => {
-    setViewLevel(2);
-    setSelectedMateri(null);
+    setExitModal({
+      title: 'Keluar dari Materi?',
+      message: 'Anda sedang membaca materi. Yakin ingin kembali ke daftar materi?',
+      onConfirm: () => {
+        setExitModal(null);
+        setViewLevel(2);
+        setSelectedMateri(null);
+      },
+    });
+  };
+
+  const handleBackFromLatihan = (canExitDirectly = false) => {
+    if (canExitDirectly === true) {
+      setLatihanFinished(false);
+      setViewLevel(3);
+      return;
+    }
+    setExitModal({
+      title: 'Keluar dari Latihan Soal?',
+      message: 'Jawaban latihan soal Anda belum disimpan jika keluar sekarang.',
+      onConfirm: () => {
+        setExitModal(null);
+        setLatihanFinished(false);
+        setViewLevel(3);
+      },
+    });
   };
 
   return (
     <div
       className={`${styles.forumWrapperPage} ${viewLevel >= 1 ? styles.fullscreenOverlayMode : ''}`}
     >
-      {/* LEVEL 0: SUB NAVIGASI */}
-      {viewLevel === 0 && (
-        <div style={{ width: '100%', flexShrink: 0 }}>
-          <SubNavForum activeTab={activeTab} setActiveTab={handleTabChange} />
-        </div>
-      )}
-
       {/* LEVEL 1: DAFTAR BAB */}
       {viewLevel === 1 && selectedSubject && (
         <ChapterList
@@ -308,69 +301,96 @@ const ForumPage = () => {
             materi={selectedMateri}
             mediaList={mediaList}
             nextMateri={nextMateri}
-            onBackToMateri={() => setViewLevel(3)}
-            onSelectNextMateri={handleSelectMateri}
+            onBackToMateri={handleBackFromLatihan}
+            onSelectNextMateri={(nextItem) => {
+              setLatihanFinished(false);
+              handleSelectMateri(nextItem);
+            }}
+            onFinishChange={setLatihanFinished}
           />
         );
       })()}
 
-      {/* LEVEL 0: PANEL UTAMA (DAFTAR MAPEL / CHAT GLOBAL) */}
+      {/* LEVEL 0: LANGSUNG TAMPILAN DAFTAR MATA PELAJARAN MATERI */}
       {viewLevel === 0 && (
         <div className={styles.hubContentPanel}>
-          {activeTab === 'materi' && (
-            <div className={styles.materiInnerLayout}>
-              <div className={styles.selectionStandardGrid}>
-                <h3 className={styles.sectionHeaderTitle}>Mata Pelajaran Materi</h3>
-                <div className={styles.subjectBoxRow}>
-                  {loadingSubjects ? (
-                    <div className={styles.loadingStateBlock}>
-                      <FaSpinner className={styles.spinnerIconAnim} aria-hidden="true" />
-                      <p>Memuat mata pelajaran...</p>
-                    </div>
-                  ) : subjectsError ? (
-                    <div className={styles.emptyStateBlock}>{subjectsError}</div>
-                  ) : (
-                    subjects.map((sub) => (
-                      <button
-                        key={sub.mapelId}
-                        type="button"
-                        className={styles.subjectCardRow}
-                        onClick={() => handleSelectSubject(sub)}
-                        style={{ width: '100%', textAlign: 'left' }}
-                      >
-                        <span className={styles.subjectIconBox}>
-                          {getSubjectIcon(sub.mapelId)}
-                        </span>
-                        <div className={styles.subMetaData}>
-                          <h4>{sub.mapelNama}</h4>
-                          <p>
-                            {sub.babCount} bab · {sub.materiCount} materi
-                          </p>
-                        </div>
-                        <FaChevronRight className={styles.arrowChevronRight} aria-hidden="true" />
-                      </button>
-                    ))
-                  )}
+          <div className={styles.materiInnerLayout}>
+            <div className={styles.selectionStandardGrid}>
+              <header className={styles.directMateriHeader}>
+                <h1 className={styles.sectionHeaderTitle}>Belajar &amp; Materi</h1>
+                <p className={styles.sectionHeaderSub}>Pilih mata pelajaran untuk mulai membaca</p>
+              </header>
+
+              <section className={styles.levelSwitcherCard} aria-label="Jalur belajar">
+                <div className={styles.levelSwitcherHead}>
+                  <span className={styles.levelSwitcherTitle}>
+                    <FaLayerGroup aria-hidden="true" />
+                    <span>Jalur Belajar</span>
+                  </span>
+                  <span className={styles.levelSwitcherHint}>{activeLevelMeta.desc}</span>
                 </div>
+                <div className={styles.levelSegmented} role="radiogroup" aria-label="Pilih jalur belajar">
+                  {LEARNING_LEVELS.map((lvl) => {
+                    const isActive = activeLevel === lvl.id;
+                    return (
+                      <button
+                        key={lvl.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isActive}
+                        className={`${styles.levelOptionBtn} ${isActive ? styles.levelOptionBtnActive : ''}`}
+                        onClick={() => handleChangeLevel(lvl.id)}
+                      >
+                        {lvl.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <div className={styles.subjectBoxRow}>
+                {loadingSubjects ? (
+                  <div className={styles.loadingStateBlock}>
+                    <FaSpinner className={styles.spinnerIconAnim} aria-hidden="true" />
+                    <p>Memuat mata pelajaran...</p>
+                  </div>
+                ) : subjectsError ? (
+                  <div className={styles.emptyStateBlock}>{subjectsError}</div>
+                ) : (
+                  subjects.map((sub) => (
+                    <button
+                      key={sub.mapelId}
+                      type="button"
+                      className={styles.subjectCardRow}
+                      onClick={() => handleSelectSubject(sub)}
+                      style={{ width: '100%', textAlign: 'left' }}
+                    >
+                      <span className={styles.subjectIconBox}>
+                        {getSubjectIcon(sub.mapelId)}
+                      </span>
+                      <div className={styles.subMetaData}>
+                        <h4>{sub.mapelNama}</h4>
+                        <p>
+                          {sub.babCount} bab · {sub.materiCount} materi
+                        </p>
+                      </div>
+                      <FaChevronRight className={styles.arrowChevronRight} aria-hidden="true" />
+                    </button>
+                  ))
+                )}
               </div>
             </div>
-          )}
-
-          {activeTab === 'chat' && (
-            <ChatDashboardSection
-              currentUser={currentUser}
-              chatMessages={chatMessages}
-              inputChat={inputChat}
-              setInputChat={setInputChat}
-              chatEndRef={chatEndRef}
-              handleSendChat={handleSendChat}
-              onlineUserIds={onlineUserIds}
-              initialChatUserId={initialChatUserId}
-              onConsumeInitialChatUser={() => setInitialChatUserId(null)}
-            />
-          )}
+          </div>
         </div>
       )}
+
+      <ConfirmExitModal
+        open={Boolean(exitModal)}
+        title={exitModal?.title}
+        message={exitModal?.message}
+        onConfirm={exitModal?.onConfirm}
+        onCancel={() => setExitModal(null)}
+      />
     </div>
   );
 };

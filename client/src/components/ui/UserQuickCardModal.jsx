@@ -16,6 +16,7 @@ import {
   FaCircleUser,
   FaTriangleExclamation,
 } from 'react-icons/fa6';
+import UsernameDisplay from './UsernameDisplay';
 import styles from './UserQuickCardModal.module.css';
 
 export const ConfirmUnfollowModal = ({
@@ -159,7 +160,9 @@ const UserQuickCardModal = ({
           </div>
 
           <h3 className={styles.name}>{displayName}</h3>
-          <p className={styles.username}>@{displayUsername}</p>
+          <p className={styles.username}>
+            <UsernameDisplay text={displayUsername} prefix="@" maxWidth="170px" />
+          </p>
           {statusLabel && <span className={styles.statusText}>{statusLabel}</span>}
 
           <div className={styles.statsRow}>

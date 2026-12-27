@@ -3,6 +3,8 @@
 import React, { useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { auth, db, storage } from '../config/firebaseConfig';
+import { USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, sanitizeUsernameInput } from '../constants/username';
+import { isValidLearningLevel, saveLocalLearningLevel } from '../constants/learningLevel';
 import {
   GoogleAuthProvider,
   EmailAuthProvider,
@@ -48,17 +50,18 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
-// Membuat username unik dari 1 kata pertama nama lengkap + angka acak
+// Membuat username unik dari 1 kata pertama nama lengkap + angka acak (maks 15 karakter)
 const generateBaseUsername = (fullName = '', email = '') => {
   const source = (fullName || email.split('@')[0] || 'user').trim();
+  const maxPrefixLen = Math.max(1, USERNAME_MAX_LENGTH - 4);
   const firstWord = source
     .split(/\s+/)[0]
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
-    .slice(0, 12);
+    .slice(0, maxPrefixLen);
   const prefix = firstWord || 'user';
   const digits = Math.floor(1000 + Math.random() * 9000);
-  return `${prefix}${digits}`;
+  return `${prefix}${digits}`.slice(0, USERNAME_MAX_LENGTH);
 };
 
 const generateUniqueUsername = async (fullName, email) => {
@@ -72,7 +75,9 @@ const generateUniqueUsername = async (fullName, email) => {
       return candidate;
     }
   }
-  return `${generateBaseUsername(fullName, email)}${Date.now().toString().slice(-3)}`;
+  const suffix = Date.now().toString().slice(-3);
+  const fallbackBase = generateBaseUsername(fullName, email).slice(0, USERNAME_MAX_LENGTH - suffix.length);
+  return `${fallbackBase}${suffix}`;
 };
 
 // Mengambil nama lengkap dari bagian sebelum '@' pada email (mis. budi.santoso@... -> Budi Santoso)
@@ -165,6 +170,11 @@ export function AuthProvider({ children }) {
           likes: 0,
           score: 0,
           streak: 0,
+          bio: '',
+          tags: [],
+          showFollowCounts: false,
+          followersCount: 0,
+          followingCount: 0,
           isOnline: verified,
           surveyCompleted: false,
         };
@@ -330,10 +340,16 @@ export function AuthProvider({ children }) {
   }, [handleUserDocument, navigate]);
 
   const updateUserProfile = useCallback(
-    async ({ name, username }) => {
+    async ({ name, username, bio, tags }) => {
       if (!currentUser) throw new Error('Tidak ada pengguna yang login.');
       const trimmedName = (name ?? currentUser.name ?? '').trim();
-      const trimmedUsername = (username ?? currentUser.username ?? '').trim().toLowerCase();
+      const trimmedUsername = sanitizeUsernameInput(username ?? currentUser.username ?? '');
+
+      if (trimmedUsername.length < USERNAME_MIN_LENGTH) {
+        const error = new Error(`Username minimal ${USERNAME_MIN_LENGTH} karakter.`);
+        toast.error(error.message);
+        throw error;
+      }
 
       if (trimmedUsername && trimmedUsername !== (currentUser.username || '').toLowerCase()) {
         const usersRef = collection(db, 'users');
@@ -347,14 +363,41 @@ export function AuthProvider({ children }) {
         }
       }
 
+      const payload = {
+        name: trimmedName,
+        username: trimmedUsername,
+      };
+      if (typeof bio === 'string') {
+        payload.bio = bio.trim().slice(0, 160);
+      }
+      if (Array.isArray(tags)) {
+        payload.tags = tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, 3);
+      }
+
       const userDocRef = doc(db, 'users', currentUser.uid);
-      await updateDoc(userDocRef, { name: trimmedName, username: trimmedUsername });
+      await updateDoc(userDocRef, payload);
       if (auth.currentUser) {
         await updateProfile(auth.currentUser, { displayName: trimmedName });
       }
       await refreshUserData();
     },
     [currentUser, refreshUserData]
+  );
+
+  const updateLearningLevel = useCallback(
+    async (nextLevel) => {
+      if (!isValidLearningLevel(nextLevel)) return;
+      const cleanLevel = String(nextLevel).trim().toLowerCase();
+      saveLocalLearningLevel(currentUser?.uid, cleanLevel);
+      setCurrentUser((prev) => (prev ? { ...prev, learningLevel: cleanLevel } : prev));
+      if (!currentUser?.uid) return;
+      try {
+        await updateDoc(doc(db, 'users', currentUser.uid), { learningLevel: cleanLevel });
+      } catch (error) {
+        console.warn('Jalur belajar tersimpan lokal, gagal sinkron ke Firestore:', error?.message || error);
+      }
+    },
+    [currentUser?.uid]
   );
 
   const updateProfilePicture = useCallback(
@@ -411,6 +454,7 @@ export function AuthProvider({ children }) {
       checkEmailVerification,
       signOut,
       updateUserProfile,
+      updateLearningLevel,
       updateProfilePicture,
       getLeaderboardData,
       updateUserData: async (uid, data) => {
@@ -606,6 +650,7 @@ export function AuthProvider({ children }) {
       handleUserDocument,
       navigate,
       updateUserProfile,
+      updateLearningLevel,
       updateProfilePicture,
       getLeaderboardData,
     ]

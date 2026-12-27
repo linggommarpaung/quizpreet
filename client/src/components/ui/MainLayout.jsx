@@ -1,21 +1,22 @@
 // client/src/components/ui/MainLayout.jsx
 
-import React, { Suspense, useRef, useEffect, useState } from 'react';
+import React, { Suspense, useRef, useEffect, useState, useCallback } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import styles from './MainLayout.module.css';
 import OnboardingSurveyModal from './OnboardingSurveyModal';
+import ConfirmExitModal from './ConfirmExitModal';
 import {
     FaHouse,
     FaBookOpen,
-    FaAward,
+    FaHeart,
     FaUser,
     FaCircleQuestion
 } from 'react-icons/fa6';
 
 const NAV_ITEMS = [
     { key: 'home', path: '/dashboard', label: 'Utama', title: 'Dashboard Utama', icon: FaHouse },
-    { key: 'forum', path: '/forum', label: 'Materi', title: 'Materi & Forum', icon: FaBookOpen },
-    { key: 'leaderboard', path: '/leaderboard', label: 'Peringkat', title: 'Papan Peringkat', icon: FaAward },
+    { key: 'materi', path: '/forum', label: 'Belajar', title: 'Belajar & Materi', icon: FaBookOpen },
+    { key: 'forum', path: '/chat', label: 'Forum', title: 'Forum & Obrolan', icon: FaHeart },
     { key: 'quiz', path: '/quiz', label: 'Quiz', title: 'Quiz', icon: FaCircleQuestion },
     { key: 'profile', path: '/profile', label: 'Profil', title: 'Profil Saya', icon: FaUser }
 ];
@@ -32,19 +33,29 @@ const MainLayout = ({ children }) => {
     const navigate = useNavigate();
     const location = useLocation();
     const mainScrollRef = useRef(null);
+    const exitGuardRef = useRef(null);
     const [hideBottomNav, setHideBottomNav] = useState(false);
+    const [pendingNavPath, setPendingNavPath] = useState(null);
+    const [exitPrompt, setExitPrompt] = useState(null);
+
+    const setExitGuard = useCallback((guard) => {
+        exitGuardRef.current = guard || null;
+    }, []);
 
     useEffect(() => {
         if (mainScrollRef.current) {
             mainScrollRef.current.scrollTop = 0;
         }
         setHideBottomNav(false);
+        exitGuardRef.current = null;
+        setPendingNavPath(null);
+        setExitPrompt(null);
     }, [location.pathname]);
 
     const getActiveNav = () => {
         const path = location.pathname;
-        if (path.includes('forum')) return 'forum';
-        if (path.includes('leaderboard')) return 'leaderboard';
+        if (path.includes('chat')) return 'forum';
+        if (path.includes('forum') || path.includes('materi') || path.includes('belajar')) return 'materi';
         if (path.includes('quiz') || path.includes('contest')) return 'quiz';
         if (path.includes('profile')) return 'profile';
         return 'home';
@@ -55,7 +66,31 @@ const MainLayout = ({ children }) => {
 
     const handleNavClick = (path) => {
         if (location.pathname === path) return;
+        const guard = exitGuardRef.current;
+        if (guard && guard.enabled) {
+            setExitPrompt({
+                title: guard.title || 'Keluar dari Halaman?',
+                message: guard.message || 'Apakah Anda yakin ingin keluar sekarang?',
+                confirmLabel: guard.confirmLabel || 'Ya, Keluar',
+                cancelLabel: guard.cancelLabel || 'Batal',
+            });
+            setPendingNavPath(path);
+            return;
+        }
         navigate(path);
+    };
+
+    const handleConfirmLeave = () => {
+        const target = pendingNavPath;
+        exitGuardRef.current = null;
+        setPendingNavPath(null);
+        setExitPrompt(null);
+        if (target) navigate(target);
+    };
+
+    const handleCancelLeave = () => {
+        setPendingNavPath(null);
+        setExitPrompt(null);
     };
 
     return (
@@ -64,12 +99,12 @@ const MainLayout = ({ children }) => {
             <main ref={mainScrollRef} className={styles.mainContent}>
                 <div key={activeNav} className={styles.pageStage}>
                     <Suspense fallback={<RouteInlineFallback />}>
-                        {children ?? <Outlet context={{ setHideBottomNav }} />}
+                        {children ?? <Outlet context={{ setHideBottomNav, setExitGuard }} />}
                     </Suspense>
                 </div>
             </main>
 
-            {/* --- iPHONE LIQUID GLASS FLOATING BOTTOM NAVIGATION BAR --- */}
+            {/* --- COMPACT FLOATING GLASS BOTTOM DOCK --- */}
             {!hideBottomNav && (
                 <div className={styles.navContainerFixed}>
                     <nav
@@ -88,6 +123,7 @@ const MainLayout = ({ children }) => {
                                     className={`${styles.qpNavItem} ${isActive ? styles.active : ''}`}
                                     onClick={() => handleNavClick(item.path)}
                                     title={item.title}
+                                    aria-label={item.title}
                                     aria-current={isActive ? 'page' : undefined}
                                 >
                                     <IconComponent className={styles.navIcon} aria-hidden="true" />
@@ -98,6 +134,16 @@ const MainLayout = ({ children }) => {
                     </nav>
                 </div>
             )}
+
+            <ConfirmExitModal
+                open={Boolean(pendingNavPath && exitPrompt)}
+                title={exitPrompt?.title}
+                message={exitPrompt?.message}
+                confirmLabel={exitPrompt?.confirmLabel}
+                cancelLabel={exitPrompt?.cancelLabel}
+                onConfirm={handleConfirmLeave}
+                onCancel={handleCancelLeave}
+            />
 
             {/* --- OVERLAY SURVEI ONBOARDING (SETELAH DAFTAR) --- */}
             <OnboardingSurveyModal />

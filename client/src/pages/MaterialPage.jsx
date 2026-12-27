@@ -1,8 +1,9 @@
 // client/src/pages/MaterialPage.jsx
 
 import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, useOutletContext } from 'react-router-dom';
 import styles from './MaterialPage.module.css';
+import ConfirmExitModal from '../components/ui/ConfirmExitModal';
 import { FaBookOpen, FaClipboardList, FaArrowLeft } from 'react-icons/fa';
 
 // Data Dummy Sederhana (Hanya untuk tampilan)
@@ -23,7 +24,21 @@ const materialData = {
 
 const MaterialPage = () => {
     const { topicId } = useParams();
+    const navigate = useNavigate();
+    const outletContext = useOutletContext();
+    const setExitGuard = outletContext?.setExitGuard;
     const [topic, setTopic] = useState(null);
+    const [showExitConfirm, setShowExitConfirm] = useState(false);
+
+    useEffect(() => {
+        if (typeof setExitGuard !== 'function') return undefined;
+        setExitGuard({
+            enabled: true,
+            title: 'Keluar dari Materi?',
+            message: 'Anda sedang membaca materi. Yakin ingin keluar sekarang?',
+        });
+        return () => setExitGuard(null);
+    }, [setExitGuard]);
 
     useEffect(() => {
         const data = materialData[topicId] || { 
@@ -42,9 +57,13 @@ const MaterialPage = () => {
 
     return (
         <div className={styles.materialContainer}>
-            <Link to="/forum" className={styles.backButton}>
-                <FaArrowLeft /> Kembali ke Forum
-            </Link>
+            <button
+                type="button"
+                className={styles.backButton}
+                onClick={() => setShowExitConfirm(true)}
+            >
+                <FaArrowLeft /> Kembali ke Belajar
+            </button>
             
             <header className={styles.header}>
                 <FaBookOpen className={styles.headerIcon} />
@@ -82,6 +101,17 @@ const MaterialPage = () => {
                     </button>
                 </aside>
             </div>
+
+            <ConfirmExitModal
+                open={showExitConfirm}
+                title="Keluar dari Materi?"
+                message="Anda sedang membaca materi. Yakin ingin keluar sekarang?"
+                onConfirm={() => {
+                    setShowExitConfirm(false);
+                    navigate('/forum');
+                }}
+                onCancel={() => setShowExitConfirm(false)}
+            />
         </div>
     );
 };

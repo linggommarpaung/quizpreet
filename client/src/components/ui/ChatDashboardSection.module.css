@@ -181,6 +181,15 @@
   border-color: var(--primary-color);
 }
 
+.searchInput::-webkit-search-decoration,
+.searchInput::-webkit-search-cancel-button,
+.searchInput::-webkit-search-results-button,
+.searchInput::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 .searchClearBtn {
   position: absolute;
   right: 8px;
@@ -195,6 +204,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+}
+
+.searchClearBtn:hover {
+  color: var(--text-color);
+  background-color: var(--background-color-light);
 }
 
 .notifIconBtn {
@@ -303,6 +318,10 @@
   width: 100%;
   margin: 0 auto;
   padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+.contactListScrollWithDock {
+  padding-bottom: var(--bottom-dock-clearance);
 }
 
 .listSectionLabel {
@@ -609,6 +628,10 @@
   background-color: var(--card-bg);
   border-top: 1px solid var(--border-color);
   flex-shrink: 0;
+}
+
+.composerBarWithDock {
+  padding-bottom: calc(var(--bottom-dock-clearance) - 10px);
 }
 
 .composerInput {

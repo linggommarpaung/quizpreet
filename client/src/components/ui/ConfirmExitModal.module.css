@@ -1,0 +1,80 @@
+/* client/src/components/ui/ConfirmExitModal.module.css */
+/* Modal konfirmasi keluar yang seragam untuk mode terang dan gelap */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background-color: var(--modal-overlay-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.card {
+  width: 100%;
+  max-width: 360px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-hover);
+  font-family: var(--font-sans);
+}
+
+.title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--text-color);
+}
+
+.message {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.55;
+  color: var(--text-color-muted);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.cancelBtn,
+.confirmBtn {
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cancelBtn {
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color);
+}
+
+.cancelBtn:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.confirmBtn {
+  border: none;
+  background-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.confirmBtn:hover {
+  background-color: var(--primary-hover-color);
+}

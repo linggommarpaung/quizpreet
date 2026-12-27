@@ -1,0 +1,153 @@
+/* client/src/components/ui/ShareResultModal.module.css */
+/* Modal pratinjau gambar hasil sebelum dibagikan ke WhatsApp atau aplikasi lain */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1450;
+  background-color: var(--modal-overlay-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.card {
+  width: 100%;
+  max-width: 390px;
+  max-height: 92dvh;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-hover);
+  font-family: var(--font-sans);
+  overflow-y: auto;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--text-color);
+}
+
+.closeBtn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.closeBtn:hover {
+  color: var(--text-color);
+  border-color: var(--primary-color);
+}
+
+.previewWrap {
+  width: 100%;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background-color: #0d1b3d;
+  aspect-ratio: 4 / 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.previewImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.loadingText {
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.8);
+  padding: 20px;
+  text-align: center;
+}
+
+.actionsGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nativeShareBtn,
+.whatsappBtn,
+.secondaryRowBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-family: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.15s ease, border-color 0.15s ease;
+}
+
+.whatsappBtn {
+  border: none;
+  background-color: #16a34a;
+  color: #ffffff;
+}
+
+.whatsappBtn:hover {
+  filter: brightness(0.95);
+}
+
+.secondaryRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.nativeShareBtn {
+  border: none;
+  background-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.nativeShareBtn:hover:not(:disabled) {
+  background-color: var(--primary-hover-color);
+}
+
+.secondaryRowBtn {
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color);
+}
+
+.secondaryRowBtn:hover:not(:disabled) {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.nativeShareBtn:disabled,
+.secondaryRowBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

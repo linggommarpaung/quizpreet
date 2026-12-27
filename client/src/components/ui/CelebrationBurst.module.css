@@ -1,0 +1,82 @@
+/* client/src/components/ui/CelebrationBurst.module.css */
+/* Animasi ledakan sprinkle/confetti ringan saat kartu selesai tampil pertama kali */
+
+.burstLayer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1300;
+}
+
+.particle {
+  position: absolute;
+  left: 50%;
+  top: 28%;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.4);
+  animation: burstPop var(--dur, 1.5s) cubic-bezier(0.14, 0.85, 0.34, 1) var(--delay, 0s) forwards;
+  will-change: transform, opacity;
+}
+
+.ribbon {
+  width: var(--size, 10px);
+  height: calc(var(--size, 10px) * 0.46);
+  border-radius: 3px;
+  background-color: var(--color, #3b82f6);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+
+.dot {
+  width: var(--size, 8px);
+  height: var(--size, 8px);
+  border-radius: 50%;
+  background-color: var(--color, #f59e0b);
+}
+
+.diamond {
+  width: var(--size, 9px);
+  height: var(--size, 9px);
+  border-radius: 2px;
+  background-color: var(--color, #22c55e);
+}
+
+@keyframes burstPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35) rotate(0deg);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(
+        calc(-50% + var(--tx) * 0.35),
+        calc(-50% + var(--ty) * 0.45)
+      )
+      scale(1.08)
+      rotate(calc(var(--rot) * 0.3));
+  }
+  58% {
+    opacity: 1;
+    transform: translate(
+        calc(-50% + var(--tx)),
+        calc(-50% + var(--ty))
+      )
+      scale(0.96)
+      rotate(calc(var(--rot) * 0.78));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(
+        calc(-50% + var(--tx) * 1.18),
+        calc(-50% + var(--ty) + var(--fall, 170px))
+      )
+      scale(0.68)
+      rotate(var(--rot));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .burstLayer {
+    display: none;
+  }
+}

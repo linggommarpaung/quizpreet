@@ -1,24 +1,30 @@
 // client/src/pages/ProfilePage.jsx
 // Halaman profil dengan tampilan view modern (default) + mode edit lewat tombol pensil di kanan atas.
 
-import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useContext } from 'react';
+import { useNavigate, useParams, useLocation, useOutletContext } from 'react-router-dom';
 import {
   collection,
   doc,
   onSnapshot,
+  updateDoc,
   writeBatch,
   increment,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
 import { useAuth } from '../contexts/AuthContext';
+import SoundContext from '../contexts/SoundContext';
+import ThemeSwitcher from '../components/ThemeSwitcher';
 import { followUser, unfollowUser } from '../services/followService';
 import { ConfirmUnfollowModal } from '../components/ui/UserQuickCardModal';
+import UsernameDisplay from '../components/ui/UsernameDisplay';
+import { USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, sanitizeUsernameInput } from '../constants/username';
 import styles from './ProfilePage.module.css';
 import { toast } from 'react-hot-toast';
 import {
   FaPencil,
+  FaGear,
   FaArrowLeft,
   FaShieldHalved,
   FaRotate,
@@ -46,7 +52,26 @@ import {
   FaUserCheck,
   FaUserPlus,
   FaMessage,
+  FaVolumeHigh,
+  FaVolumeXmark,
+  FaExpand,
+  FaCompress,
+  FaPalette,
+  FaLock,
+  FaUserPen,
+  FaRightFromBracket,
+  FaTag,
 } from 'react-icons/fa6';
+
+// 5 pilihan tag profil (pengguna dapat memilih maksimal 3 tag)
+const PROFILE_TAG_OPTIONS = [
+  'Pelajar Aktif',
+  'Juara Kuis',
+  'Rajin Baca',
+  'Suka Tantangan',
+  'Siap Mabar',
+];
+const MAX_SELECTED_TAGS = 3;
 
 // Data pratinjau progres per mata pelajaran (dipakai jika belum tersimpan di Firestore)
 const DEFAULT_SUBJECT_PROGRESS = [
@@ -74,7 +99,12 @@ const ProfilePage = ({ targetUserId = null }) => {
     sendPasswordReset,
     deleteAccount,
     updateProfilePicture,
+    signOut,
   } = useAuth();
+  const { soundEnabled, toggleSound, soundVolume, setSoundVolume, playClick } =
+    useContext(SoundContext);
+  const outletContext = useOutletContext() || {};
+  const { setHideBottomNav } = outletContext;
   const navigate = useNavigate();
   const { userId: paramUserId } = useParams();
   const location = useLocation();
@@ -86,8 +116,8 @@ const ProfilePage = ({ targetUserId = null }) => {
   const backTo = location.state?.backTo || null;
   const backTab = location.state?.backTab || null;
 
-  // Mode tampilan: false = View Profil (default), true = Edit Profil
-  const [isEditMode, setIsEditMode] = useState(false);
+  // Mode tampilan: 'view' = View Profil (default), 'settings' = Pengaturan, 'edit' = Edit Profil
+  const [viewMode, setViewMode] = useState('view');
 
   // Data live dari Firestore users/{viewedUid}, followers/following & status like
   const [liveDoc, setLiveDoc] = useState(null);
@@ -96,14 +126,25 @@ const ProfilePage = ({ targetUserId = null }) => {
   const [hasLiked, setHasLiked] = useState(false);
   const [followersCount, setFollowersCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
+  const [ownFollowersLoaded, setOwnFollowersLoaded] = useState(false);
+  const [ownFollowingLoaded, setOwnFollowingLoaded] = useState(false);
   const [isFollowingTarget, setIsFollowingTarget] = useState(false);
   const [isFollowedByTarget, setIsFollowedByTarget] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
   const [showUnfollowConfirm, setShowUnfollowConfirm] = useState(false);
 
+  // State Pengaturan (Privasi, Layar Penuh & Logout)
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(
+    typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+  );
+
   // State Form Edit Profil
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
+  const [bio, setBio] = useState('');
+  const [selectedTags, setSelectedTags] = useState([]);
   const [loading, setLoading] = useState(false);
 
   // State Editor Foto (Mobile Touch Optimized)
@@ -173,11 +214,27 @@ const ProfilePage = ({ targetUserId = null }) => {
     return () => unsubscribe();
   }, [viewedUid]);
 
-  // Reset mode edit saat berpindah profil
+  // Reset mode saat berpindah profil
   useEffect(() => {
-    setIsEditMode(false);
+    setViewMode('view');
     setShowUnfollowConfirm(false);
   }, [viewedUid]);
+
+  // Sembunyikan bottom navigation bar saat berada di halaman Pengaturan atau Edit Profil
+  useEffect(() => {
+    if (!setHideBottomNav) return undefined;
+    setHideBottomNav(viewMode === 'settings' || viewMode === 'edit');
+    return () => setHideBottomNav(false);
+  }, [viewMode, setHideBottomNav]);
+
+  // Pantau status mode layar penuh
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, []);
 
   // Sinkronisasi status like pengguna login terhadap profil orang lain
   useEffect(() => {
@@ -201,6 +258,8 @@ const ProfilePage = ({ targetUserId = null }) => {
 
   // Sinkronisasi jumlah Pengikut & Mengikuti (hanya pada profil sendiri demi menjaga privasi daftar pengikut pengguna lain)
   useEffect(() => {
+    setOwnFollowersLoaded(false);
+    setOwnFollowingLoaded(false);
     if (!viewedUid || !isOwnProfile) {
       setFollowersCount(0);
       setFollowingCount(0);
@@ -214,6 +273,7 @@ const ProfilePage = ({ targetUserId = null }) => {
       followersRef,
       (snap) => {
         setFollowersCount(snap.size);
+        setOwnFollowersLoaded(true);
       },
       (err) => {
         if (err?.code === 'permission-denied') {
@@ -221,6 +281,7 @@ const ProfilePage = ({ targetUserId = null }) => {
         } else {
           console.error('Gagal menyinkronkan pengikut dari Firestore:', err);
         }
+        setOwnFollowersLoaded(false);
         setFollowersCount(0);
       }
     );
@@ -229,6 +290,7 @@ const ProfilePage = ({ targetUserId = null }) => {
       followingRef,
       (snap) => {
         setFollowingCount(snap.size);
+        setOwnFollowingLoaded(true);
       },
       (err) => {
         if (err?.code === 'permission-denied') {
@@ -236,6 +298,7 @@ const ProfilePage = ({ targetUserId = null }) => {
         } else {
           console.error('Gagal menyinkronkan mengikuti dari Firestore:', err);
         }
+        setOwnFollowingLoaded(false);
         setFollowingCount(0);
       }
     );
@@ -278,6 +341,35 @@ const ProfilePage = ({ targetUserId = null }) => {
     ? (isOwnProfile ? { ...currentUser, ...liveDoc } : liveDoc)
     : (isOwnProfile ? currentUser || {} : {});
 
+  // Pastikan counter publik followersCount & followingCount tetap selaras dengan subkoleksi milik sendiri
+  const liveFollowersCount = liveDoc?.followersCount;
+  const liveFollowingCount = liveDoc?.followingCount;
+  useEffect(() => {
+    if (!isOwnProfile || !viewedUid || !liveDoc || !ownFollowersLoaded || !ownFollowingLoaded) {
+      return;
+    }
+    const updates = {};
+    if (typeof liveFollowersCount !== 'number' || liveFollowersCount !== followersCount) {
+      updates.followersCount = followersCount;
+    }
+    if (typeof liveFollowingCount !== 'number' || liveFollowingCount !== followingCount) {
+      updates.followingCount = followingCount;
+    }
+    if (Object.keys(updates).length > 0) {
+      updateDoc(doc(db, 'users', viewedUid), updates).catch(() => {});
+    }
+  }, [
+    isOwnProfile,
+    viewedUid,
+    liveDoc,
+    liveFollowersCount,
+    liveFollowingCount,
+    followersCount,
+    followingCount,
+    ownFollowersLoaded,
+    ownFollowingLoaded,
+  ]);
+
   useEffect(() => {
     if (profileData?.uid) {
       setName(profileData.name || profileData.displayName || '');
@@ -285,8 +377,24 @@ const ProfilePage = ({ targetUserId = null }) => {
         profileData.username ||
           (profileData.email ? profileData.email.split('@')[0] : '')
       );
+      setBio(typeof profileData.bio === 'string' ? profileData.bio : '');
+      setSelectedTags(
+        Array.isArray(profileData.tags)
+          ? profileData.tags
+              .filter((t) => PROFILE_TAG_OPTIONS.includes(t))
+              .slice(0, MAX_SELECTED_TAGS)
+          : []
+      );
     }
-  }, [profileData?.uid, profileData?.name, profileData?.displayName, profileData?.username, profileData?.email]);
+  }, [
+    profileData?.uid,
+    profileData?.name,
+    profileData?.displayName,
+    profileData?.username,
+    profileData?.email,
+    profileData?.bio,
+    profileData?.tags,
+  ]);
 
   // Handler memuat file gambar dari HP
   const handleFileChange = (e) => {
@@ -444,27 +552,91 @@ const ProfilePage = ({ targetUserId = null }) => {
     }
   };
 
+  const handleToggleTagOption = (tag) => {
+    setSelectedTags((prev) => {
+      if (prev.includes(tag)) {
+        return prev.filter((item) => item !== tag);
+      }
+      if (prev.length >= MAX_SELECTED_TAGS) {
+        toast.error(`Maksimal ${MAX_SELECTED_TAGS} tag yang bisa dipilih.`);
+        return prev;
+      }
+      return [...prev, tag];
+    });
+  };
+
+  const handleToggleShowFollowCounts = async () => {
+    if (!currentUser?.uid || !isOwnProfile || savingPrivacy) return;
+    const nextValue = !profileData?.showFollowCounts;
+    setSavingPrivacy(true);
+    try {
+      const payload = { showFollowCounts: nextValue };
+      if (ownFollowersLoaded && ownFollowingLoaded) {
+        payload.followersCount = followersCount;
+        payload.followingCount = followingCount;
+      }
+      await updateDoc(doc(db, 'users', currentUser.uid), payload);
+      toast.success(
+        nextValue
+          ? 'Jumlah pengikut & mengikuti kini ditampilkan di profil Anda.'
+          : 'Jumlah pengikut & mengikuti disembunyikan dari pengguna lain.'
+      );
+    } catch (err) {
+      console.error('Gagal menyimpan pengaturan privasi:', err);
+      toast.error('Gagal menyimpan pengaturan privasi.');
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
+
+  const toggleFullscreen = () => {
+    const elem = document.documentElement;
+    if (!document.fullscreenElement) {
+      if (elem.requestFullscreen) {
+        elem
+          .requestFullscreen()
+          .then(() => toast.success('Mode Layar Penuh aktif!'))
+          .catch((err) => console.warn('Gagal layar penuh:', err?.message));
+      } else if (elem.webkitRequestFullscreen) {
+        elem.webkitRequestFullscreen();
+      } else if (elem.msRequestFullscreen) {
+        elem.msRequestFullscreen();
+      }
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen().then(() => toast.success('Keluar dari Layar Penuh.'));
+    }
+  };
+
+  const handleConfirmSignOut = () => {
+    setShowLogoutModal(false);
+    signOut();
+  };
+
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
     const cleanName = name.trim();
-    const cleanUsername = username
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9._]/g, '');
+    const cleanUsername = sanitizeUsernameInput(username);
+    const cleanBio = bio.trim().slice(0, 160);
+    const cleanTags = selectedTags.slice(0, MAX_SELECTED_TAGS);
     if (!cleanName) {
       toast.error('Nama lengkap tidak boleh kosong.');
       return;
     }
-    if (cleanUsername.length < 3) {
-      toast.error('Username minimal 3 karakter.');
+    if (cleanUsername.length < USERNAME_MIN_LENGTH) {
+      toast.error(`Username minimal ${USERNAME_MIN_LENGTH} karakter.`);
       return;
     }
     setLoading(true);
     try {
-      await updateUserProfile({ name: cleanName, username: cleanUsername });
+      await updateUserProfile({
+        name: cleanName,
+        username: cleanUsername,
+        bio: cleanBio,
+        tags: cleanTags,
+      });
       setUsername(cleanUsername);
       toast.success('Data profil berhasil diperbarui!');
-      setIsEditMode(false);
+      setViewMode('view');
     } catch {
       toast.error('Gagal memperbarui data profil.');
     } finally {
@@ -559,8 +731,12 @@ const ProfilePage = ({ targetUserId = null }) => {
   const isMutualFriend = Boolean(!isOwnProfile && isFollowingTarget && isFollowedByTarget);
 
   const handleBackNavigation = () => {
-    if (isEditMode) {
-      setIsEditMode(false);
+    if (viewMode === 'edit') {
+      setViewMode('settings');
+      return;
+    }
+    if (viewMode === 'settings') {
+      setViewMode('view');
       return;
     }
     if (backTo) {
@@ -614,15 +790,30 @@ const ProfilePage = ({ targetUserId = null }) => {
 
   const handleOpenPrivateChat = () => {
     if (!isMutualFriend || !viewedUid) return;
-    navigate('/forum', {
-      state: { openTab: 'chat', openChatUserId: viewedUid },
+    navigate('/chat', {
+      state: { openChatUserId: viewedUid },
     });
   };
 
-  // Field bio (fallback rapi bila belum ada di Firestore)
-  const hasRealBio = Boolean(profileData?.bio);
-  const bioText =
-    profileData?.bio || 'Semangat belajar dan raih skor terbaik setiap hari di QuizPride.';
+  // Bio, tag profil, serta pengaturan privasi jumlah pengikut/mengikuti
+  const hasRealBio = Boolean(profileData?.bio && String(profileData.bio).trim());
+  const bioText = hasRealBio
+    ? String(profileData.bio).trim()
+    : isOwnProfile
+      ? 'Semangat belajar dan raih skor terbaik setiap hari di QuizPride.'
+      : '';
+  const profileTags = Array.isArray(profileData?.tags)
+    ? profileData.tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, MAX_SELECTED_TAGS)
+    : [];
+  const showFollowCountsPublic = Boolean(profileData?.showFollowCounts);
+  const publicFollowersCount =
+    typeof profileData?.followersCount === 'number' && Number.isFinite(profileData.followersCount)
+      ? Math.max(0, Math.floor(profileData.followersCount))
+      : 0;
+  const publicFollowingCount =
+    typeof profileData?.followingCount === 'number' && Number.isFinite(profileData.followingCount)
+      ? Math.max(0, Math.floor(profileData.followingCount))
+      : 0;
 
   // Progres per mata pelajaran (pakai data Firestore jika tersedia, jika belum pakai contoh)
   const rawSubjects =
@@ -693,16 +884,20 @@ const ProfilePage = ({ targetUserId = null }) => {
 
   return (
     <>
-      <div className={styles.profileContainer}>
+      <div
+        className={`${styles.profileContainer} ${
+          viewMode !== 'view' ? styles.profileContainerNoDock : ''
+        }`}
+      >
         {/* --- HEADER ATAS (Sticky) --- */}
         <header className={styles.profileHeader}>
           <div className={styles.headerSideLeft}>
-            {isEditMode || !isOwnProfile || backTo ? (
+            {viewMode !== 'view' || !isOwnProfile || backTo ? (
               <button
                 type="button"
                 className={styles.headerIconBtn}
                 onClick={handleBackNavigation}
-                aria-label="Kembali ke halaman sebelumnya"
+                aria-label="Kembali"
                 title="Kembali"
               >
                 <FaArrowLeft aria-hidden="true" />
@@ -722,20 +917,26 @@ const ProfilePage = ({ targetUserId = null }) => {
 
           <div className={styles.headerCenter}>
             <h1 className={styles.headerTitle}>
-              {isEditMode ? 'Edit Profil' : isOwnProfile ? 'Profil' : `@${displayUsername}`}
+              {viewMode === 'settings'
+                ? 'Pengaturan'
+                : viewMode === 'edit'
+                  ? 'Edit Profil'
+                  : isOwnProfile
+                    ? 'Profil'
+                    : `@${displayUsername}`}
             </h1>
           </div>
 
           <div className={styles.headerSideRight}>
-            {!isEditMode && isOwnProfile && (
+            {viewMode === 'view' && isOwnProfile && (
               <button
                 type="button"
                 className={styles.headerIconBtn}
-                onClick={() => setIsEditMode(true)}
-                title="Edit Profil"
-                aria-label="Edit Profil"
+                onClick={() => setViewMode('settings')}
+                title="Pengaturan"
+                aria-label="Pengaturan"
               >
-                <FaPencil aria-hidden="true" />
+                <FaGear aria-hidden="true" />
               </button>
             )}
           </div>
@@ -752,7 +953,7 @@ const ProfilePage = ({ targetUserId = null }) => {
                 : 'Deploy ulang aturan Firestore terbaru agar profil pengguna lain dapat ditampilkan dengan aman.'}
             </p>
           </div>
-        ) : !isEditMode ? (
+        ) : viewMode === 'view' ? (
           /* ================= MODE VIEW PROFIL ================= */
           <div className={styles.viewContentStack}>
             {/* Hero Identity Card */}
@@ -773,16 +974,35 @@ const ProfilePage = ({ targetUserId = null }) => {
                 </div>
 
                 <h2 className={styles.heroName}>{displayName}</h2>
-                <p className={styles.heroUsername}>@{displayUsername}</p>
-                <p className={styles.heroBio}>
-                  {bioText}
-                  {!hasRealBio && isOwnProfile && (
-                    <span className={styles.previewTag}>Contoh</span>
-                  )}
+                <p className={styles.heroUsername}>
+                  <UsernameDisplay text={displayUsername} prefix="@" maxWidth="190px" />
                 </p>
 
+                {/* Bio tepat di bawah nama */}
+                {bioText && (
+                  <p className={styles.heroBio}>
+                    {bioText}
+                    {!hasRealBio && isOwnProfile && (
+                      <span className={styles.previewTag}>Contoh</span>
+                    )}
+                  </p>
+                )}
+
+                {/* Tag profil tepat di bawah bio (maksimal 3 tag terpilih) */}
+                {profileTags.length > 0 && (
+                  <div className={styles.heroTagsRow} aria-label="Tag profil">
+                    {profileTags.map((tag) => (
+                      <span key={tag} className={styles.heroTagItem}>
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {/* Baris aksi sosial: pada profil sendiri tampil Pengikut/Mengikuti + Like (abu-abu);
-                    pada profil orang lain tampil aksi Follow/Follback/Chat (mutual) + Like */}
+                    pada profil orang lain:
+                    - Jika Privasi 'Tampilkan Pengikut & Mengikuti' ON -> jumlah follow di atas, tombol di bawah
+                    - Jika OFF -> hanya baris tombol seperti sebelumnya */}
                 {isOwnProfile ? (
                   <div className={styles.heroSocialRow}>
                     <div className={styles.heroFollowGroup}>
@@ -816,59 +1036,87 @@ const ProfilePage = ({ targetUserId = null }) => {
                     </button>
                   </div>
                 ) : (
-                  <div className={styles.heroPublicActionRow}>
-                    <button
-                      type="button"
-                      className={`${styles.heroFollowActionBtn} ${
-                        isFollowingTarget ? styles.heroFollowActionMuted : ''
-                      }`}
-                      onClick={handleFollowToggle}
-                      disabled={followBusy}
-                    >
-                      {isFollowingTarget ? (
-                        <FaUserCheck aria-hidden="true" />
-                      ) : (
-                        <FaUserPlus aria-hidden="true" />
-                      )}
-                      <span>
-                        {followBusy
-                          ? '...'
-                          : isFollowingTarget
-                            ? 'Mengikuti'
-                            : isFollowedByTarget
-                              ? 'Follback'
-                              : 'Ikuti'}
-                      </span>
-                    </button>
+                  <div className={styles.heroPublicSocialBlock}>
+                    {showFollowCountsPublic && (
+                      <div className={styles.heroPublicFollowCounts}>
+                        <div className={styles.heroFollowItemCenter}>
+                          <span className={styles.heroFollowNum}>
+                            <FaUserGroup className={styles.heroFollowIcon} aria-hidden="true" />
+                            <strong>{publicFollowersCount.toLocaleString('id-ID')}</strong>
+                          </span>
+                          <span className={styles.heroFollowLabel}>Pengikut</span>
+                        </div>
 
-                    {isMutualFriend && (
-                      <button
-                        type="button"
-                        className={styles.heroChatBtn}
-                        onClick={handleOpenPrivateChat}
-                      >
-                        <FaMessage aria-hidden="true" />
-                        <span>Chat</span>
-                      </button>
+                        <div className={styles.heroFollowDivider} aria-hidden="true" />
+
+                        <div className={styles.heroFollowItemCenter}>
+                          <span className={styles.heroFollowNum}>
+                            <FaUserCheck className={styles.heroFollowIcon} aria-hidden="true" />
+                            <strong>{publicFollowingCount.toLocaleString('id-ID')}</strong>
+                          </span>
+                          <span className={styles.heroFollowLabel}>Mengikuti</span>
+                        </div>
+                      </div>
                     )}
 
-                    <button
-                      type="button"
-                      className={`${styles.heroLikeBtn} ${
-                        hasLiked ? styles.likeActionActive : ''
+                    <div
+                      className={`${styles.heroPublicActionRow} ${
+                        showFollowCountsPublic ? styles.heroPublicActionRowCompact : ''
                       }`}
-                      onClick={handleToggleLike}
-                      disabled={likeBusy}
-                      aria-pressed={hasLiked}
-                      title={hasLiked ? 'Batal suka profil ini' : 'Sukai profil ini'}
                     >
-                      {hasLiked ? (
-                        <FaHeart aria-hidden="true" />
-                      ) : (
-                        <FaRegHeart aria-hidden="true" />
+                      <button
+                        type="button"
+                        className={`${styles.heroFollowActionBtn} ${
+                          isFollowingTarget ? styles.heroFollowActionMuted : ''
+                        }`}
+                        onClick={handleFollowToggle}
+                        disabled={followBusy}
+                      >
+                        {isFollowingTarget ? (
+                          <FaUserCheck aria-hidden="true" />
+                        ) : (
+                          <FaUserPlus aria-hidden="true" />
+                        )}
+                        <span>
+                          {followBusy
+                            ? '...'
+                            : isFollowingTarget
+                              ? 'Mengikuti'
+                              : isFollowedByTarget
+                                ? 'Follback'
+                                : 'Ikuti'}
+                        </span>
+                      </button>
+
+                      {isMutualFriend && (
+                        <button
+                          type="button"
+                          className={styles.heroChatBtn}
+                          onClick={handleOpenPrivateChat}
+                        >
+                          <FaMessage aria-hidden="true" />
+                          <span>Chat</span>
+                        </button>
                       )}
-                      <span>{hasLiked ? 'Disukai' : 'Like'}</span>
-                    </button>
+
+                      <button
+                        type="button"
+                        className={`${styles.heroLikeBtn} ${
+                          hasLiked ? styles.likeActionActive : ''
+                        }`}
+                        onClick={handleToggleLike}
+                        disabled={likeBusy}
+                        aria-pressed={hasLiked}
+                        title={hasLiked ? 'Batal suka profil ini' : 'Sukai profil ini'}
+                      >
+                        {hasLiked ? (
+                          <FaHeart aria-hidden="true" />
+                        ) : (
+                          <FaRegHeart aria-hidden="true" />
+                        )}
+                        <span>{hasLiked ? 'Disukai' : 'Like'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -913,73 +1161,272 @@ const ProfilePage = ({ targetUserId = null }) => {
               </div>
             </section>
 
-            {/* Rincian (3 blok: Pelajaran paling jago + Materi + Quiz) */}
-            <section className={styles.sectionCard}>
+            {/* Rincian (terkunci dengan overlay blur untuk semua profil) */}
+            <section className={`${styles.sectionCard} ${styles.lockedSectionCard}`}>
               <div className={styles.sectionHeaderRow}>
                 <h3 className={styles.sectionTitle}>Rincian</h3>
               </div>
-              <div className={styles.rincianGrid}>
-                <button
-                  type="button"
-                  className={`${styles.rincianTile} ${styles.rincianTileClickable}`}
-                  onClick={() => setShowSubjectsModal(true)}
-                  aria-label="Lihat semua progres mata pelajaran"
-                >
-                  <span className={styles.rincianIconBox}>
-                    <TopSubjectIcon aria-hidden="true" />
-                  </span>
-                  <strong className={styles.rincianValue}>{topSubject.name}</strong>
-                  <span className={styles.rincianLabel}>
-                    Paling jago ({topSubject.percent}%)
-                  </span>
-                  <span className={styles.rincianMoreLink}>
-                    Lihat semua <FaChevronRight size={10} aria-hidden="true" />
-                  </span>
-                </button>
+              <div className={styles.lockedSectionBody}>
+                <div className={`${styles.rincianGrid} ${styles.lockedBlurredContent}`} aria-hidden="true">
+                  <button
+                    type="button"
+                    className={styles.rincianTile}
+                    disabled
+                    tabIndex={-1}
+                  >
+                    <span className={styles.rincianIconBox}>
+                      <TopSubjectIcon aria-hidden="true" />
+                    </span>
+                    <strong className={styles.rincianValue}>{topSubject.name}</strong>
+                    <span className={styles.rincianLabel}>
+                      Paling jago ({topSubject.percent}%)
+                    </span>
+                    <span className={styles.rincianMoreLink}>
+                      Lihat semua <FaChevronRight size={10} aria-hidden="true" />
+                    </span>
+                  </button>
 
-                <div className={styles.rincianTile}>
-                  <span className={styles.rincianIconBox}>
-                    <FaBookOpen aria-hidden="true" />
-                  </span>
-                  <strong className={styles.rincianValue}>{totalMateriDone}</strong>
-                  <span className={styles.rincianLabel}>Materi Selesai</span>
+                  <div className={styles.rincianTile}>
+                    <span className={styles.rincianIconBox}>
+                      <FaBookOpen aria-hidden="true" />
+                    </span>
+                    <strong className={styles.rincianValue}>{totalMateriDone}</strong>
+                    <span className={styles.rincianLabel}>Materi Selesai</span>
+                  </div>
+
+                  <div className={styles.rincianTile}>
+                    <span className={styles.rincianIconBox}>
+                      <FaCircleQuestion aria-hidden="true" />
+                    </span>
+                    <strong className={styles.rincianValue}>{totalQuizDone}</strong>
+                    <span className={styles.rincianLabel}>Quiz Selesai</span>
+                  </div>
                 </div>
-
-                <div className={styles.rincianTile}>
-                  <span className={styles.rincianIconBox}>
-                    <FaCircleQuestion aria-hidden="true" />
+                <div className={styles.lockedOverlay} role="status" aria-label="Rincian terkunci">
+                  <span className={styles.lockedIconBadge}>
+                    <FaLock aria-hidden="true" />
                   </span>
-                  <strong className={styles.rincianValue}>{totalQuizDone}</strong>
-                  <span className={styles.rincianLabel}>Quiz Selesai</span>
                 </div>
               </div>
             </section>
 
-            {/* Pencapaian */}
-            <section className={styles.sectionCard}>
+            {/* Pencapaian (terkunci dengan overlay blur untuk semua profil) */}
+            <section className={`${styles.sectionCard} ${styles.lockedSectionCard}`}>
               <div className={styles.sectionHeaderRow}>
                 <h3 className={styles.sectionTitle}>
                   <FaAward aria-hidden="true" /> Pencapaian
                 </h3>
               </div>
-              <div className={styles.achievementGrid}>
-                {achievements.map((item) => {
-                  const IconComp = item.icon;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`${styles.achievementTile} ${
-                        item.unlocked ? styles.achievementUnlocked : styles.achievementLocked
-                      }`}
-                    >
-                      <span className={styles.achievementIconBox}>
-                        <IconComp aria-hidden="true" />
-                      </span>
-                      <strong>{item.title}</strong>
-                      <span>{item.desc}</span>
+              <div className={styles.lockedSectionBody}>
+                <div className={`${styles.achievementGrid} ${styles.lockedBlurredContent}`} aria-hidden="true">
+                  {achievements.map((item) => {
+                    const IconComp = item.icon;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`${styles.achievementTile} ${
+                          item.unlocked ? styles.achievementUnlocked : styles.achievementLocked
+                        }`}
+                      >
+                        <span className={styles.achievementIconBox}>
+                          <IconComp aria-hidden="true" />
+                        </span>
+                        <strong>{item.title}</strong>
+                        <span>{item.desc}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className={styles.lockedOverlay} role="status" aria-label="Pencapaian terkunci">
+                  <span className={styles.lockedIconBadge}>
+                    <FaLock aria-hidden="true" />
+                  </span>
+                </div>
+              </div>
+            </section>
+          </div>
+        ) : viewMode === 'settings' ? (
+          /* ================= HALAMAN PENGATURAN ================= */
+          <div className={styles.settingsStack}>
+            {/* Kelompok Preferensi */}
+            <section className={styles.settingsGroup}>
+              <h3 className={styles.settingsGroupTitle}>Preferensi</h3>
+              <div className={styles.settingsListCard}>
+                <div className={styles.settingsRow}>
+                  <div className={styles.settingsRowLeft}>
+                    <span className={styles.settingsIconBox}>
+                      <FaPalette aria-hidden="true" />
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>Tema Aplikasi</strong>
+                      <span>Pilih terang, gelap, atau ikuti sistem</span>
                     </div>
-                  );
-                })}
+                  </div>
+                  <div className={styles.settingsRowControl}>
+                    <ThemeSwitcher />
+                  </div>
+                </div>
+
+                <div className={styles.settingsDivider} />
+
+                <div className={styles.settingsRow}>
+                  <div className={styles.settingsRowLeft}>
+                    <span className={styles.settingsIconBox}>
+                      {soundEnabled && soundVolume > 0 ? (
+                        <FaVolumeHigh aria-hidden="true" />
+                      ) : (
+                        <FaVolumeXmark aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>Efek Suara</strong>
+                      <span>Aktifkan suara klik & interaksi</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={soundEnabled}
+                    aria-label="Aktifkan efek suara"
+                    data-sound="none"
+                    className={`${styles.iosSwitch} ${soundEnabled ? styles.iosSwitchOn : ''}`}
+                    onClick={toggleSound}
+                  >
+                    <span className={styles.iosSwitchThumb} />
+                  </button>
+                </div>
+
+                <div
+                  className={`${styles.volumeRow} ${!soundEnabled ? styles.volumeRowDisabled : ''}`}
+                >
+                  <div className={styles.volumeHeader}>
+                    <span>Volume Suara</span>
+                    <strong>{Math.round(soundVolume * 100)}%</strong>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={Math.round(soundVolume * 100)}
+                    disabled={!soundEnabled}
+                    data-sound="none"
+                    aria-label="Volume efek suara"
+                    className={styles.volumeSlider}
+                    style={{ '--vol-pct': `${Math.round(soundVolume * 100)}%` }}
+                    onChange={(e) => setSoundVolume(Number(e.target.value) / 100)}
+                    onPointerUp={() => {
+                      if (soundEnabled && soundVolume > 0) playClick(soundVolume);
+                    }}
+                    onKeyUp={() => {
+                      if (soundEnabled && soundVolume > 0) playClick(soundVolume);
+                    }}
+                  />
+                </div>
+
+                <div className={styles.settingsDivider} />
+
+                <button
+                  type="button"
+                  className={styles.settingsRowBtn}
+                  onClick={toggleFullscreen}
+                >
+                  <div className={styles.settingsRowLeft}>
+                    <span className={styles.settingsIconBox}>
+                      {isFullscreen ? (
+                        <FaCompress aria-hidden="true" />
+                      ) : (
+                        <FaExpand aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>{isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}</strong>
+                      <span>Tampilan lebih fokus saat belajar & kuis</span>
+                    </div>
+                  </div>
+                  <FaChevronRight className={styles.settingsChevron} aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+
+            {/* Kelompok Privasi */}
+            <section className={styles.settingsGroup}>
+              <h3 className={styles.settingsGroupTitle}>Privasi</h3>
+              <div className={styles.settingsListCard}>
+                <div className={styles.settingsRow}>
+                  <div className={styles.settingsRowLeft}>
+                    <span className={styles.settingsIconBox}>
+                      <FaLock aria-hidden="true" />
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>Tampilkan Pengikut & Mengikuti</strong>
+                      <span>
+                        {showFollowCountsPublic
+                          ? 'Jumlah terlihat di profil Anda untuk pengguna lain'
+                          : 'Disembunyikan — pengguna lain hanya melihat tombol'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showFollowCountsPublic}
+                    aria-label="Tampilkan jumlah pengikut dan mengikuti"
+                    disabled={savingPrivacy}
+                    className={`${styles.iosSwitch} ${
+                      showFollowCountsPublic ? styles.iosSwitchOn : ''
+                    }`}
+                    onClick={handleToggleShowFollowCounts}
+                  >
+                    <span className={styles.iosSwitchThumb} />
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Kelompok Profil */}
+            <section className={styles.settingsGroup}>
+              <h3 className={styles.settingsGroupTitle}>Profil</h3>
+              <div className={styles.settingsListCard}>
+                <button
+                  type="button"
+                  className={styles.settingsRowBtn}
+                  onClick={() => setViewMode('edit')}
+                >
+                  <div className={styles.settingsRowLeft}>
+                    <span className={styles.settingsIconBox}>
+                      <FaUserPen aria-hidden="true" />
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>Edit Profil</strong>
+                      <span>Ubah foto, nama, username, bio, dan tag</span>
+                    </div>
+                  </div>
+                  <FaChevronRight className={styles.settingsChevron} aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+
+            {/* Kelompok Akun */}
+            <section className={styles.settingsGroup}>
+              <h3 className={styles.settingsGroupTitle}>Akun</h3>
+              <div className={styles.settingsListCard}>
+                <button
+                  type="button"
+                  className={`${styles.settingsRowBtn} ${styles.settingsRowDanger}`}
+                  onClick={() => setShowLogoutModal(true)}
+                >
+                  <div className={styles.settingsRowLeft}>
+                    <span className={`${styles.settingsIconBox} ${styles.settingsIconDanger}`}>
+                      <FaRightFromBracket aria-hidden="true" />
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>Keluar Akun</strong>
+                      <span>Keluar dari sesi saat ini</span>
+                    </div>
+                  </div>
+                  <FaChevronRight className={styles.settingsChevron} aria-hidden="true" />
+                </button>
               </div>
             </section>
           </div>
@@ -1033,19 +1480,68 @@ const ProfilePage = ({ targetUserId = null }) => {
               </div>
 
               <div className={styles.inputGroup}>
-                <label htmlFor="username">Username</label>
+                <div className={styles.labelWithCounter}>
+                  <label htmlFor="username">Username</label>
+                  <span className={styles.charCounter}>{username.length}/{USERNAME_MAX_LENGTH}</span>
+                </div>
                 <input
                   type="text"
                   id="username"
                   value={username}
-                  onChange={(e) =>
-                    setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, ''))
-                  }
+                  onChange={(e) => setUsername(sanitizeUsernameInput(e.target.value))}
                   placeholder="Username tampil di game & chat"
-                  minLength={3}
-                  maxLength={20}
+                  minLength={USERNAME_MIN_LENGTH}
+                  maxLength={USERNAME_MAX_LENGTH}
                   required
                 />
+              </div>
+
+              <div className={styles.inputGroup}>
+                <div className={styles.labelWithCounter}>
+                  <label htmlFor="bio">Bio</label>
+                  <span className={styles.charCounter}>{bio.length}/160</span>
+                </div>
+                <textarea
+                  id="bio"
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value.slice(0, 160))}
+                  placeholder="Tulis bio singkat tentang dirimu..."
+                  rows={3}
+                  maxLength={160}
+                  className={styles.bioTextarea}
+                />
+              </div>
+
+              <div className={styles.inputGroup}>
+                <div className={styles.labelWithCounter}>
+                  <label>
+                    <FaTag className={styles.tagLabelIcon} aria-hidden="true" /> Tag Profil
+                  </label>
+                  <span className={styles.charCounter}>
+                    {selectedTags.length}/{MAX_SELECTED_TAGS} dipilih
+                  </span>
+                </div>
+                <p className={styles.fieldHint}>Pilih maksimal 3 dari 5 tag yang tersedia:</p>
+                <div className={styles.tagPickerGrid}>
+                  {PROFILE_TAG_OPTIONS.map((tag) => {
+                    const isSelected = selectedTags.includes(tag);
+                    const isLimitReached = !isSelected && selectedTags.length >= MAX_SELECTED_TAGS;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        className={`${styles.tagOptionBtn} ${
+                          isSelected ? styles.tagOptionActive : ''
+                        } ${isLimitReached ? styles.tagOptionMuted : ''}`}
+                        onClick={() => handleToggleTagOption(tag)}
+                        aria-pressed={isSelected}
+                      >
+                        {isSelected && <FaCheck size={11} aria-hidden="true" />}
+                        <span>{tag}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className={styles.inputGroup}>
@@ -1277,6 +1773,41 @@ const ProfilePage = ({ targetUserId = null }) => {
         onCancel={() => setShowUnfollowConfirm(false)}
         onConfirm={executeUnfollow}
       />
+
+      {/* Konfirmasi keluar akun */}
+      {showLogoutModal && (
+        <div
+          className={styles.modalOverlay}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Konfirmasi keluar akun"
+          onClick={() => setShowLogoutModal(false)}
+        >
+          <div className={styles.logoutModalCard} onClick={(e) => e.stopPropagation()}>
+            <span className={styles.logoutIconCircle}>
+              <FaRightFromBracket aria-hidden="true" />
+            </span>
+            <h3>Mau Keluar Sekarang?</h3>
+            <p>Anda perlu masuk kembali untuk mengakses akun dan progres belajar Anda.</p>
+            <div className={styles.modalActions}>
+              <button
+                type="button"
+                className={styles.modalButtonCancel}
+                onClick={() => setShowLogoutModal(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className={styles.modalButtonConfirm}
+                onClick={handleConfirmSignOut}
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

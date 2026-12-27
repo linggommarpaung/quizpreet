@@ -1,0 +1,13 @@
+/* client/src/pages/ChatPage.module.css */
+
+.chatPageWrapper {
+  background-color: var(--background-color);
+  position: absolute;
+  inset: 0;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}

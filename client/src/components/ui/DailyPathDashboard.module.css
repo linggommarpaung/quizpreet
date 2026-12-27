@@ -37,14 +37,30 @@
     flex: 1;
 }
 
-.avatarRing {
+.avatarRing,
+.avatarRingBtn {
     width: 56px;
     height: 56px;
     border-radius: 50%;
-    padding: 3px;
+    padding: 0;
     flex-shrink: 0;
-    background: conic-gradient(from 210deg, #ec4899, #f97316, #eab308, #22c55e, #06b6d4, #6366f1, #ec4899);
-    box-shadow: 0 6px 16px -6px rgba(99, 102, 241, 0.45);
+    border: 1.5px solid var(--db-border);
+    background-color: var(--db-card);
+    box-shadow: none;
+    overflow: hidden;
+}
+
+.avatarRingBtn {
+    cursor: pointer;
+    transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.avatarRingBtn:hover {
+    transform: scale(1.03);
+}
+
+.avatarRingBtn:active {
+    transform: scale(0.96);
 }
 
 .avatarMini,
@@ -52,7 +68,7 @@
     width: 100%;
     height: 100%;
     border-radius: 50%;
-    border: 2.5px solid var(--db-card);
+    border: none;
     box-sizing: border-box;
     object-fit: cover;
 }
@@ -82,6 +98,20 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.greetHeadingRow {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+}
+
+.greetNameSlot {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
 }
 
 .levelRow {
@@ -162,10 +192,32 @@
 }
 
 .trendBtn:hover,
-.settingsBtnActive {
+.settingsBtnActive,
+.leaderboardHeaderBtn:hover {
     transform: translateY(-2px);
     border-color: var(--db-blue);
     color: var(--db-blue);
+}
+
+.leaderboardHeaderBtn {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background-color: var(--db-card);
+    border: 1px solid var(--db-border);
+    color: var(--db-blue);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 1.02rem;
+    flex-shrink: 0;
+    box-shadow: var(--db-shadow);
+    transition: transform 0.16s ease, border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.leaderboardHeaderBtn:active {
+    transform: scale(0.94);
 }
 
 .settingsGroup {
@@ -388,61 +440,78 @@
     margin: 6px 0;
 }
 
-/* --- STATS ROW CARD --- */
+/* --- COMPACT STATS ROW CARD --- */
 .statsCard {
     background-color: var(--db-card);
     border: 1px solid var(--db-border);
-    border-radius: 20px;
-    padding: 16px 10px;
+    border-radius: 16px;
+    padding: 8px 6px;
     display: flex;
     justify-content: space-around;
     align-items: center;
     box-shadow: var(--db-shadow);
-    margin-bottom: 22px;
+    margin-bottom: 18px;
 }
 
-.statItem {
+.statItemBtn {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
+    gap: 2px;
     flex: 1;
+    min-width: 0;
+    padding: 5px 6px;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    cursor: pointer;
+    font-family: inherit;
+    transition: background-color 0.15s ease, transform 0.12s ease;
 }
 
-.statInfo {
-    text-align: center;
+.statItemBtn:hover {
+    background-color: var(--primary-soft-bg);
 }
 
-.statInfo span {
-    display: block;
-    font-size: 0.66rem;
+.statItemBtn:active {
+    transform: scale(0.96);
+}
+
+.statLabelCompact {
+    font-size: 0.64rem;
     font-weight: 700;
     color: var(--db-subtle);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    line-height: 1.1;
+    letter-spacing: 0.02em;
 }
 
-.statLabelMixed {
-    text-transform: none !important;
-    letter-spacing: 0 !important;
-    font-size: 0.72rem !important;
+.statValueRow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    max-width: 100%;
 }
 
-.statInfo strong {
-    font-size: 1.15rem;
+.statValueRow strong {
+    font-size: 0.94rem;
     font-weight: 800;
     color: var(--db-text);
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-.statIconStar { color: #eab308; font-size: 1.1rem; }
-.statIconRank { color: #2563eb; font-size: 1.1rem; }
-.statIconCoin { color: #f59e0b; font-size: 1.1rem; }
+.statIconStar { color: #eab308; font-size: 0.86rem; flex-shrink: 0; }
+.statIconRank { color: #2563eb; font-size: 0.86rem; flex-shrink: 0; }
+.statIconCoin { color: #f59e0b; font-size: 0.86rem; flex-shrink: 0; }
 
 .divider {
     width: 1px;
-    height: 28px;
+    height: 24px;
     background-color: var(--db-border);
+    flex-shrink: 0;
 }
 
 /* --- SWIPEABLE CAROUSEL SECTION --- */

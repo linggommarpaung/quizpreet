@@ -47,5 +47,19 @@ service firebase.storage {
 
       allow delete: if isAdmin();
     }
+
+    // Aturan untuk media paket quiz (gambar, webp, gif, dan video)
+    // Path: /quiz/{mapelId}/{paketId}/{fileName}
+    match /quiz/{mapelId}/{paketId}/{fileName} {
+      allow read: if request.auth != null;
+
+      allow create, update: if isAdmin()
+        && (
+          (request.resource.contentType.matches('image/(jpeg|png|webp|gif)') && request.resource.size < 15 * 1024 * 1024)
+          || (request.resource.contentType.matches('video/(mp4|webm|ogg|quicktime)') && request.resource.size < 50 * 1024 * 1024)
+        );
+
+      allow delete: if isAdmin();
+    }
   }
 }

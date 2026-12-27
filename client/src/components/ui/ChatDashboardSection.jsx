@@ -29,6 +29,7 @@ import {
 } from 'react-icons/fa6';
 import { db } from '../../config/firebaseConfig';
 import { useSocket } from '../../contexts/SocketContext';
+import UsernameDisplay from './UsernameDisplay';
 import {
   followUser,
   unfollowUser,
@@ -36,14 +37,15 @@ import {
   formatFollowTimestamp,
 } from '../../services/followService';
 import {
-  getDummyPersonalMessages,
-  addDummyPersonalMessage,
-  markDummyPersonalRead,
-} from '../../data/dummyData';
+  CHAT_COOLDOWN_MS,
+  CHAT_MAX_LENGTH,
+  getSafeAvatarUrl,
+  subscribePrivateMessages,
+  sendPrivateMessage,
+  markPrivateMessagesRead,
+} from '../../services/chatService';
 import UserQuickCardModal, { ConfirmUnfollowModal } from './UserQuickCardModal';
 import styles from './ChatDashboardSection.module.css';
-
-const generatePersonalRoomId = (uid1, uid2) => [uid1, uid2].sort().join('_');
 
 const formatChatTime = (ts) => {
   if (!ts) return '';
@@ -55,6 +57,9 @@ const formatChatTime = (ts) => {
 const ChatDashboardSection = ({
   currentUser,
   chatMessages = [],
+  loadingGlobalChat = false,
+  globalChatPermissionDenied = false,
+  sendingGlobalChat = false,
   handleSendChat,
   inputChat,
   setInputChat,
@@ -62,6 +67,8 @@ const ChatDashboardSection = ({
   onlineUserIds = [],
   initialChatUserId = null,
   onConsumeInitialChatUser,
+  reserveBottomDock = false,
+  onActiveRoomChange,
 }) => {
   const navigate = useNavigate();
   const { unreadPerUser } = useSocket();
@@ -86,13 +93,24 @@ const ChatDashboardSection = ({
   // State room chat personal yang sedang dibuka
   const [activePersonalRoom, setActivePersonalRoom] = useState(null);
   const [personalMessages, setPersonalMessages] = useState([]);
+  const [loadingPersonalChat, setLoadingPersonalChat] = useState(false);
+  const [personalChatPermissionDenied, setPersonalChatPermissionDenied] = useState(false);
+  const [sendingPersonalChat, setSendingPersonalChat] = useState(false);
   const [inputPersonalChat, setInputPersonalChat] = useState('');
   const personalChatEndRef = useRef(null);
+  const lastPersonalSentAtRef = useRef(0);
 
   // Modal preview foto profil, kartu detail ringkas & konfirmasi unfollow mutual
   const [previewPhotoUser, setPreviewPhotoUser] = useState(null);
   const [quickCardUser, setQuickCardUser] = useState(null);
   const [confirmUnfollowState, setConfirmUnfollowState] = useState(null);
+
+  // Beritahu halaman induk saat masuk/keluar ruang obrolan personal (untuk sembunyikan dock bawah)
+  useEffect(() => {
+    if (onActiveRoomChange) {
+      onActiveRoomChange(Boolean(activePersonalRoom));
+    }
+  }, [activePersonalRoom, onActiveRoomChange]);
 
   // Ambil daftar pengguna dari Firestore (kecualikan diri sendiri)
   useEffect(() => {
@@ -221,22 +239,45 @@ const ChatDashboardSection = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showNotifModal]);
 
-  // Muat pesan personal (penyimpanan lokal sementara)
+  // Sinkronisasi real-time pesan pribadi dari Firestore: privatChat/dichat/{pairId}/{msgId}
   useEffect(() => {
-    if (!activePersonalRoom || !currentUser?.uid) {
+    if (!activePersonalRoom?.id || !currentUser?.uid) {
       setPersonalMessages([]);
-      return;
+      setLoadingPersonalChat(false);
+      setPersonalChatPermissionDenied(false);
+      return undefined;
     }
 
-    const roomId = generatePersonalRoomId(currentUser.uid, activePersonalRoom.id);
-    markDummyPersonalRead(roomId, currentUser.uid);
-    setPersonalMessages(getDummyPersonalMessages(roomId));
+    setLoadingPersonalChat(true);
+    setPersonalChatPermissionDenied(false);
 
-    const timerId = window.setTimeout(() => {
-      personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 80);
-    return () => window.clearTimeout(timerId);
-  }, [activePersonalRoom, currentUser?.uid]);
+    const unsubscribe = subscribePrivateMessages(
+      currentUser.uid,
+      activePersonalRoom.id,
+      (messages) => {
+        setPersonalMessages(messages);
+        setPersonalChatPermissionDenied(false);
+        setLoadingPersonalChat(false);
+        markPrivateMessagesRead(currentUser.uid, activePersonalRoom.id, messages).catch(() => {});
+        window.setTimeout(() => {
+          personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }, 60);
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          setPersonalChatPermissionDenied(true);
+          console.warn(
+            'Akses privatChat belum diizinkan. Perbarui firestore.rules di Firebase Console.'
+          );
+        } else {
+          console.error('Gagal memuat pesan pribadi:', err);
+        }
+        setLoadingPersonalChat(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [activePersonalRoom?.id, currentUser?.uid]);
 
   const usersById = useMemo(() => {
     const map = new Map();
@@ -361,7 +402,7 @@ const ChatDashboardSection = ({
     if (!targetUser?.id) return;
     setQuickCardUser(null);
     navigate(`/profile/${targetUser.id}`, {
-      state: { backTo: '/forum', backTab: 'chat' },
+      state: { backTo: '/chat' },
     });
   };
 
@@ -372,42 +413,53 @@ const ChatDashboardSection = ({
     setActivePersonalRoom(targetUser);
   };
 
-  const handleSendPersonalChat = (e) => {
+  const handleSendPersonalChat = async (e) => {
     e.preventDefault();
-    if (!inputPersonalChat.trim() || !activePersonalRoom || !currentUser?.uid) return;
-
-    const roomId = generatePersonalRoomId(currentUser.uid, activePersonalRoom.id);
     const messageText = inputPersonalChat.trim();
+    if (!messageText || !activePersonalRoom?.id || !currentUser?.uid || sendingPersonalChat) return;
+
+    if (messageText.length > CHAT_MAX_LENGTH) {
+      toast.error(`Pesan maksimal ${CHAT_MAX_LENGTH} karakter.`);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastPersonalSentAtRef.current < CHAT_COOLDOWN_MS) {
+      return;
+    }
+
+    lastPersonalSentAtRef.current = now;
+    setSendingPersonalChat(true);
     setInputPersonalChat('');
 
-    addDummyPersonalMessage(roomId, {
-      text: messageText,
-      uid: currentUser.uid,
-      recipientUid: activePersonalRoom.id,
-      username: currentUser.username || currentUser.name || 'User',
-      status: 'sent',
-    });
-    setPersonalMessages(getDummyPersonalMessages(roomId));
-
-    window.setTimeout(() => {
-      personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 50);
+    try {
+      await sendPrivateMessage(currentUser.uid, activePersonalRoom.id, messageText);
+      window.setTimeout(() => {
+        personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 50);
+    } catch (err) {
+      setInputPersonalChat(messageText);
+      if (err?.code === 'permission-denied') {
+        setPersonalChatPermissionDenied(true);
+        toast.error('Tidak dapat mengirim pesan. Pastikan saling follow dan rules terbaru aktif.');
+      } else {
+        console.error('Gagal mengirim pesan pribadi:', err);
+        toast.error(err?.message || 'Gagal mengirim pesan pribadi.');
+      }
+    } finally {
+      setSendingPersonalChat(false);
+    }
   };
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
-  // Pisahkan teman (mutual follow) & pengguna lain sesuai filter pencarian
+  // Pisahkan teman (mutual follow) & pengguna lain sesuai filter pencarian (tanpa mencocokkan email demi privasi)
   const { friendUsers, otherMatchingUsers } = useMemo(() => {
     const matchesSearch = (user) => {
       if (!trimmedQuery) return true;
       const name = String(user.name || '').toLowerCase();
       const username = String(user.username || '').toLowerCase();
-      const email = String(user.email || '').toLowerCase();
-      return (
-        name.includes(trimmedQuery) ||
-        username.includes(trimmedQuery) ||
-        email.includes(trimmedQuery)
-      );
+      return name.includes(trimmedQuery) || username.includes(trimmedQuery);
     };
 
     const sortContacts = (list) =>
@@ -439,7 +491,7 @@ const ChatDashboardSection = ({
   const filteredGlobalMessages = useMemo(() => {
     if (!trimmedQuery) return chatMessages;
     return chatMessages.filter((msg) => {
-      const text = String(msg.text || '').toLowerCase();
+      const text = String(msg.pesan || msg.text || '').toLowerCase();
       const sender = String(msg.username || msg.name || '').toLowerCase();
       return text.includes(trimmedQuery) || sender.includes(trimmedQuery);
     });
@@ -514,12 +566,15 @@ const ChatDashboardSection = ({
             className={styles.avatarBtn}
             onClick={(e) => {
               e.stopPropagation();
-              if (user.photoURL) setPreviewPhotoUser(user);
+              if (getSafeAvatarUrl(user.photoURL)) setPreviewPhotoUser(user);
             }}
             aria-label={`Lihat foto ${label}`}
           >
-            {user.photoURL ? (
-              <img src={user.photoURL} alt={user.name || user.username || 'Avatar'} />
+            {getSafeAvatarUrl(user.photoURL) ? (
+              <img
+                src={getSafeAvatarUrl(user.photoURL)}
+                alt={user.name || user.username || 'Avatar'}
+              />
             ) : (
               <FaCircleUser size={40} aria-hidden="true" />
             )}
@@ -538,7 +593,7 @@ const ChatDashboardSection = ({
             </span>
           </div>
           <span className={styles.contactSub}>
-            @{user.username || 'pelajar'}
+            <UsernameDisplay text={user.username || 'pelajar'} prefix="@" maxWidth="135px" />
             {isMutualFriendRow
               ? ` · ${isOnline ? 'Online' : 'Offline'}`
               : isFollower && !isFollowing
@@ -631,8 +686,11 @@ const ChatDashboardSection = ({
         return (
           <div key={row.uid} className={styles.notifRow}>
             <div className={styles.notifAvatar}>
-              {user.photoURL ? (
-                <img src={user.photoURL} alt={user.name || user.username || 'Avatar'} />
+              {getSafeAvatarUrl(user.photoURL) ? (
+                <img
+                  src={getSafeAvatarUrl(user.photoURL)}
+                  alt={user.name || user.username || 'Avatar'}
+                />
               ) : (
                 <FaCircleUser size={38} aria-hidden="true" />
               )}
@@ -641,7 +699,9 @@ const ChatDashboardSection = ({
               <strong className={styles.notifName}>
                 {user.name || user.username || 'Pengguna QuizPride'}
               </strong>
-              <span className={styles.notifSub}>@{user.username || 'pelajar'}</span>
+              <span className={styles.notifSub}>
+                <UsernameDisplay text={user.username || 'pelajar'} prefix="@" maxWidth="135px" />
+              </span>
               <span className={styles.notifTime}>
                 Mengikuti · {formatFollowTimestamp(row.followedAt)}
               </span>
@@ -684,8 +744,11 @@ const ChatDashboardSection = ({
       return (
         <div key={row.uid} className={styles.notifRow}>
           <div className={styles.notifAvatar}>
-            {user.photoURL ? (
-              <img src={user.photoURL} alt={user.name || user.username || 'Avatar'} />
+            {getSafeAvatarUrl(user.photoURL) ? (
+              <img
+                src={getSafeAvatarUrl(user.photoURL)}
+                alt={user.name || user.username || 'Avatar'}
+              />
             ) : (
               <FaCircleUser size={38} aria-hidden="true" />
             )}
@@ -695,7 +758,8 @@ const ChatDashboardSection = ({
               {user.name || user.username || 'Pengguna QuizPride'}
             </strong>
             <span className={styles.notifSub}>
-              @{user.username || 'pelajar'} · {isMutual ? 'Saling Follow' : 'Menunggu follback'}
+              <UsernameDisplay text={user.username || 'pelajar'} prefix="@" maxWidth="125px" />
+              {` · ${isMutual ? 'Saling Follow' : 'Menunggu follback'}`}
             </span>
             <span className={styles.notifTime}>
               Diikuti · {formatFollowTimestamp(row.followedAt)}
@@ -743,7 +807,7 @@ const ChatDashboardSection = ({
               </button>
             </header>
             <div className={styles.photoBody}>
-              <img src={previewPhotoUser.photoURL} alt="Foto profil" />
+              <img src={getSafeAvatarUrl(previewPhotoUser.photoURL)} alt="Foto profil" />
             </div>
           </div>
         </div>
@@ -818,9 +882,9 @@ const ChatDashboardSection = ({
 
           <div className={styles.headerUserMeta}>
             <div className={styles.headerMiniAvatar}>
-              {activePersonalRoom.photoURL ? (
+              {getSafeAvatarUrl(activePersonalRoom.photoURL) ? (
                 <img
-                  src={activePersonalRoom.photoURL}
+                  src={getSafeAvatarUrl(activePersonalRoom.photoURL)}
                   alt={activePersonalRoom.name || activePersonalRoom.username || 'Avatar'}
                 />
               ) : (
@@ -862,12 +926,19 @@ const ChatDashboardSection = ({
             <div className={styles.searchWrap}>
               <FaMagnifyingGlass className={styles.searchIcon} size={14} aria-hidden="true" />
               <input
-                type="search"
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
                 className={styles.searchInput}
                 placeholder={
                   chatSubTab === 'teman'
                     ? 'Cari teman atau ikuti pengguna...'
                     : 'Cari pesan di obrolan global...'
+                }
+                aria-label={
+                  chatSubTab === 'teman'
+                    ? 'Cari teman atau pengguna'
+                    : 'Cari pesan di obrolan global'
                 }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -934,7 +1005,20 @@ const ChatDashboardSection = ({
           /* ================= RUANG OBROLAN PERSONAL ================= */
           <div className={styles.roomLayout}>
             <div className={styles.messagesStream}>
-              {personalMessages.length > 0 ? (
+              {loadingPersonalChat ? (
+                <div className={styles.emptyBlock}>
+                  <FaSpinner className={styles.spinAnim} aria-hidden="true" />
+                  <p>Memuat pesan pribadi...</p>
+                </div>
+              ) : personalChatPermissionDenied ? (
+                <div className={styles.emptyBlock}>
+                  <FaMessage className={styles.emptyIcon} aria-hidden="true" />
+                  <h4>Aturan Chat Pribadi Belum Aktif</h4>
+                  <p>
+                    Perbarui file firestore.rules di Firebase Console dan pastikan kalian saling follow untuk berkirim pesan.
+                  </p>
+                </div>
+              ) : personalMessages.length > 0 ? (
                 personalMessages.map((msg, index) => {
                   const isSelf = msg.uid === currentUser?.uid;
                   return (
@@ -943,9 +1027,9 @@ const ChatDashboardSection = ({
                       className={`${styles.msgRow} ${isSelf ? styles.msgSelf : styles.msgOther}`}
                     >
                       <div className={styles.msgBubble}>
-                        <p className={styles.msgText}>{msg.text}</p>
+                        <p className={styles.msgText}>{msg.pesan || msg.text}</p>
                         <div className={styles.msgMeta}>
-                          {msg.createdAt && (
+                          {msg.createdAt > 0 && (
                             <span className={styles.msgTime}>{formatChatTime(msg.createdAt)}</span>
                           )}
                           {renderMessageStatus(msg)}
@@ -972,17 +1056,28 @@ const ChatDashboardSection = ({
                 type="text"
                 className={styles.composerInput}
                 placeholder="Ketik pesan..."
+                maxLength={CHAT_MAX_LENGTH}
                 value={inputPersonalChat}
                 onChange={(e) => setInputPersonalChat(e.target.value)}
+                disabled={sendingPersonalChat}
               />
-              <button type="submit" className={styles.sendBtn} aria-label="Kirim pesan">
+              <button
+                type="submit"
+                className={styles.sendBtn}
+                aria-label="Kirim pesan"
+                disabled={sendingPersonalChat || !inputPersonalChat.trim()}
+              >
                 <FaPaperPlane size={15} aria-hidden="true" />
               </button>
             </form>
           </div>
         ) : chatSubTab === 'teman' ? (
           /* ================= TAB TEMAN (HANYA SALING FOLLOW) ================= */
-          <div className={styles.contactListScroll}>
+          <div
+            className={`${styles.contactListScroll} ${
+              reserveBottomDock ? styles.contactListScrollWithDock : ''
+            }`}
+          >
             {loadingUsers || loadingFollows ? (
               <div className={styles.emptyBlock}>
                 <FaSpinner className={styles.spinAnim} aria-hidden="true" />
@@ -1025,7 +1120,20 @@ const ChatDashboardSection = ({
           /* ================= TAB GLOBAL CHAT ================= */
           <div className={styles.roomLayout}>
             <div className={styles.messagesStream}>
-              {filteredGlobalMessages.length > 0 ? (
+              {loadingGlobalChat ? (
+                <div className={styles.emptyBlock}>
+                  <FaSpinner className={styles.spinAnim} aria-hidden="true" />
+                  <p>Memuat obrolan global...</p>
+                </div>
+              ) : globalChatPermissionDenied ? (
+                <div className={styles.emptyBlock}>
+                  <FaEarthAsia className={styles.emptyIcon} aria-hidden="true" />
+                  <h4>Aturan Chat Global Belum Aktif</h4>
+                  <p>
+                    Perbarui file firestore.rules di Firebase Console agar obrolan global dapat dimuat dan dikirim.
+                  </p>
+                </div>
+              ) : filteredGlobalMessages.length > 0 ? (
                 filteredGlobalMessages.map((msg, index) => {
                   const isSelf = msg.uid === currentUser?.uid;
                   return (
@@ -1039,8 +1147,8 @@ const ChatDashboardSection = ({
                             {msg.name || msg.username || 'Siswa'}
                           </span>
                         )}
-                        <p className={styles.msgText}>{msg.text}</p>
-                        {msg.createdAt && (
+                        <p className={styles.msgText}>{msg.pesan || msg.text}</p>
+                        {msg.createdAt > 0 && (
                           <div className={styles.msgMeta}>
                             <span className={styles.msgTime}>{formatChatTime(msg.createdAt)}</span>
                           </div>
@@ -1068,16 +1176,25 @@ const ChatDashboardSection = ({
                 e.preventDefault();
                 handleSendChat(e);
               }}
-              className={styles.composerBar}
+              className={`${styles.composerBar} ${
+                reserveBottomDock ? styles.composerBarWithDock : ''
+              }`}
             >
               <input
                 type="text"
                 className={styles.composerInput}
                 placeholder="Ketik pesan ke chat global..."
+                maxLength={CHAT_MAX_LENGTH}
                 value={inputChat}
                 onChange={(e) => setInputChat(e.target.value)}
+                disabled={sendingGlobalChat}
               />
-              <button type="submit" className={styles.sendBtn} aria-label="Kirim pesan global">
+              <button
+                type="submit"
+                className={styles.sendBtn}
+                aria-label="Kirim pesan global"
+                disabled={sendingGlobalChat || !inputChat.trim()}
+              >
                 <FaPaperPlane size={15} aria-hidden="true" />
               </button>
             </form>

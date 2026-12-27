@@ -6,6 +6,12 @@ import React, { useState, useEffect } from 'react';
 import { doc, updateDoc, serverTimestamp, collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../../config/firebaseConfig';
 import { useAuth } from '../../contexts/AuthContext';
+import { USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, sanitizeUsernameInput } from '../../constants/username';
+import {
+    DEFAULT_LEARNING_LEVEL,
+    mapSurveyRoleToLevel,
+    saveLocalLearningLevel,
+} from '../../constants/learningLevel';
 import toast from 'react-hot-toast';
 import {
     FaUserGraduate,
@@ -33,7 +39,8 @@ import {
 import styles from './OnboardingSurveyModal.module.css';
 
 const ROLE_OPTIONS = [
-    { value: 'Pelajar SD / SMP', label: 'Pelajar SD / SMP', desc: 'Membangun dasar & siap lomba', icon: FaBookOpen },
+    { value: 'Pelajar SD (Kelas 4–6)', label: 'Pelajar SD (Kelas 4–6)', desc: 'Membangun dasar pemahaman', icon: FaBookOpen },
+    { value: 'Pelajar SMP', label: 'Pelajar SMP', desc: 'Mengasah logika & penerapan', icon: FaBookOpen },
     { value: 'Pelajar SMA / SMK', label: 'Pelajar SMA / SMK', desc: 'Fokus ujian & olimpiade', icon: FaUserGraduate },
     { value: 'Mahasiswa', label: 'Mahasiswa', desc: 'Asah logika & wawasan', icon: FaGraduationCap },
     { value: 'Guru / Pengajar', label: 'Guru / Pengajar', desc: 'Mencari referensi soal', icon: FaChalkboardUser },
@@ -60,8 +67,7 @@ const GOAL_OPTIONS = [
 
 const TOTAL_STEPS = 4; // 0: Peran, 1: Sumber, 2: Tujuan, 3: Username
 
-const sanitizeUsername = (value) =>
-    value.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 20);
+const sanitizeUsername = (value) => sanitizeUsernameInput(value);
 
 const OnboardingSurveyModal = () => {
     const { currentUser, isEmailVerified, refreshUserData } = useAuth();
@@ -77,7 +83,7 @@ const OnboardingSurveyModal = () => {
 
     useEffect(() => {
         if (currentUser?.username) {
-            setUsernameInput((prev) => prev || currentUser.username);
+            setUsernameInput((prev) => prev || sanitizeUsernameInput(currentUser.username));
         }
     }, [currentUser?.username]);
 
@@ -104,10 +110,13 @@ const OnboardingSurveyModal = () => {
         setSaving(true);
         setUsernameError('');
         try {
+            const derivedLevel = mapSurveyRoleToLevel(surveyPayload) || DEFAULT_LEARNING_LEVEL;
             const updatePayload = {
                 surveyCompleted: true,
+                learningLevel: derivedLevel,
                 survey: {
                     ...surveyPayload,
+                    learningLevel: derivedLevel,
                     completedAt: serverTimestamp()
                 }
             };
@@ -128,6 +137,7 @@ const OnboardingSurveyModal = () => {
 
             const userDocRef = doc(db, 'users', currentUser.uid);
             await updateDoc(userDocRef, updatePayload);
+            saveLocalLearningLevel(currentUser.uid, derivedLevel);
             await refreshUserData();
             toast.success(
                 surveyPayload.skipped
@@ -352,7 +362,7 @@ const OnboardingSurveyModal = () => {
                                         if (usernameError) setUsernameError('');
                                     }}
                                     placeholder="contoh: fauzi1234"
-                                    maxLength={20}
+                                    maxLength={USERNAME_MAX_LENGTH}
                                     autoComplete="username"
                                     autoFocus
                                 />
@@ -362,7 +372,7 @@ const OnboardingSurveyModal = () => {
                                 <p className={styles.errorHint}>{usernameError}</p>
                             ) : (
                                 <p className={styles.helperHint}>
-                                    Minimal 3 karakter (huruf kecil, angka, titik, atau garis bawah).
+                                    {USERNAME_MIN_LENGTH}–{USERNAME_MAX_LENGTH} karakter ({usernameInput.length}/{USERNAME_MAX_LENGTH}) · huruf kecil, angka, titik, atau garis bawah.
                                 </p>
                             )}
                         </>

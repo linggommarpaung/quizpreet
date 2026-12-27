@@ -1,12 +1,11 @@
 // client/src/components/ui/DailyPathDashboard.jsx
 
-import React, { useState, useEffect, useCallback, useRef, useContext } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import SoundContext from '../../contexts/SoundContext';
 import { getAllDailyPaths, getUserProgress } from '../../services/firestoreService';
 import { readSessionCache, writeSessionCache } from '../../utils/cache';
-import ThemeSwitcher from '../ThemeSwitcher';
+import UsernameDisplay from './UsernameDisplay';
 import styles from './DailyPathDashboard.module.css';
 import {
     FaStar,
@@ -16,79 +15,18 @@ import {
     FaUsers,
     FaUser,
     FaBookOpen,
-    FaGear,
-    FaRightFromBracket,
-    FaVolumeHigh,
-    FaVolumeXmark
+    FaTrophy
 } from 'react-icons/fa6';
 import { toast } from 'react-hot-toast';
 
 const DailyPathDashboard = () => {
-    const { currentUser, loading: authLoading, getLeaderboardData, signOut } = useAuth();
-    const { soundEnabled, toggleSound, soundVolume, setSoundVolume, playClick } = useContext(SoundContext);
+    const { currentUser, loading: authLoading, getLeaderboardData } = useAuth();
     const navigate = useNavigate();
     const carouselRef = useRef(null);
-    const settingsRef = useRef(null);
 
     const [showInfoModal, setShowInfoModal] = useState(false);
     const [activeSlide, setActiveSlide] = useState(0);
     const [isCarouselInteracting, setIsCarouselInteracting] = useState(false);
-    const [showSettingsDropdown, setShowSettingsDropdown] = useState(false);
-    const [showLogoutModal, setShowLogoutModal] = useState(false);
-    const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
-
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(!!document.fullscreenElement);
-        };
-        document.addEventListener('fullscreenchange', handleFullscreenChange);
-        return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-    }, []);
-
-    useEffect(() => {
-        if (!showSettingsDropdown) return;
-        const handleClickOutside = (e) => {
-            if (settingsRef.current && !settingsRef.current.contains(e.target)) {
-                setShowSettingsDropdown(false);
-            }
-        };
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [showSettingsDropdown]);
-
-    const toggleFullscreen = () => {
-        const elem = document.documentElement;
-        if (!document.fullscreenElement) {
-            if (elem.requestFullscreen) {
-                elem.requestFullscreen()
-                    .then(() => toast.success('Mode Game Imersif Aktif!'))
-                    .catch((err) => console.log(`Gagal Fullscreen: ${err.message}`));
-            } else if (elem.webkitRequestFullscreen) {
-                elem.webkitRequestFullscreen();
-            } else if (elem.msRequestFullscreen) {
-                elem.msRequestFullscreen();
-            }
-        } else if (document.exitFullscreen) {
-            document.exitFullscreen()
-                .then(() => toast.success('Keluar dari Mode Imersif.'));
-        }
-        setShowSettingsDropdown(false);
-    };
-
-    const triggerLogoutConfirmation = () => {
-        setShowSettingsDropdown(false);
-        setShowLogoutModal(true);
-    };
-
-    const confirmSignOut = () => {
-        try {
-            setShowLogoutModal(false);
-            signOut();
-        } catch (error) {
-            console.error("Gagal keluar akun secara sistem:", error);
-            toast.error("Gagal logout, silakan coba lagi.");
-        }
-    };
 
     useEffect(() => {
         const hasSeenInfo = localStorage.getItem('hasSeenFullscreenInfo');
@@ -192,7 +130,7 @@ const DailyPathDashboard = () => {
 
     // Otomatis geser antara view Materi & Kuis setiap 3 detik jika tidak sedang digeser/disentuh
     useEffect(() => {
-        if (isCarouselInteracting || showInfoModal || showLogoutModal || showSettingsDropdown) {
+        if (isCarouselInteracting || showInfoModal) {
             return;
         }
 
@@ -203,7 +141,7 @@ const DailyPathDashboard = () => {
         }, AUTO_SCROLL_INTERVAL);
 
         return () => clearInterval(interval);
-    }, [activeSlide, isCarouselInteracting, showInfoModal, showLogoutModal, showSettingsDropdown, goToSlide]);
+    }, [activeSlide, isCarouselInteracting, showInfoModal, goToSlide]);
 
     const displayLabel = currentUser?.username || currentUser?.name?.split(' ')[0] || 'Pelajar';
     const userInitial = displayLabel ? displayLabel.charAt(0).toUpperCase() : 'U';
@@ -220,7 +158,13 @@ const DailyPathDashboard = () => {
             {/* --- TOP PROFILE HEADER --- */}
             <header className={styles.topHeader}>
                 <div className={styles.userGreet}>
-                    <div className={styles.avatarRing}>
+                    <button
+                        type="button"
+                        className={styles.avatarRingBtn}
+                        onClick={() => navigate('/profile')}
+                        aria-label="Buka profil saya"
+                        title="Profil Saya"
+                    >
                         {currentUser?.photoURL ? (
                             <img
                                 src={currentUser.photoURL}
@@ -231,10 +175,14 @@ const DailyPathDashboard = () => {
                         ) : (
                             <div className={styles.avatarInitialFallback}>{userInitial}</div>
                         )}
-                    </div>
+                    </button>
 
                     <div className={styles.greetTextWrapper}>
-                        <h2>Halo, {displayLabel} 👋</h2>
+                        <h2 className={styles.greetHeadingRow}>
+                            <span className={styles.greetNameSlot}>
+                                <UsernameDisplay text={displayLabel} />
+                            </span>
+                        </h2>
                         <div className={styles.levelRow}>
                             <span className={styles.levelBadge}>Lv. {userLevel}</span>
                             <div className={styles.xpBarTrack} role="progressbar" aria-valuenow={xpCurrent} aria-valuemin={0} aria-valuemax={xpTarget}>
@@ -245,128 +193,61 @@ const DailyPathDashboard = () => {
                     </div>
                 </div>
 
-                <div className={styles.settingsGroup} ref={settingsRef}>
-                    <button
-                        type="button"
-                        className={`${styles.trendBtn} ${showSettingsDropdown ? styles.settingsBtnActive : ''}`}
-                        onClick={() => setShowSettingsDropdown((prev) => !prev)}
-                        aria-label="Pengaturan & Tema"
-                        aria-expanded={showSettingsDropdown}
-                        title="Pengaturan & Tema"
-                    >
-                        <FaGear />
-                    </button>
-
-                    {showSettingsDropdown && (
-                        <div className={styles.settingsDropdown}>
-                            <div className={styles.dropdownHeader}>Pengaturan</div>
-                            <div className={styles.dropdownItem}>
-                                <span>Mode Gelap</span>
-                                <ThemeSwitcher />
-                            </div>
-                            <div className={styles.dropdownDivider} />
-                            <div className={styles.dropdownItem}>
-                                <span className={styles.soundLabel}>
-                                    {soundEnabled && soundVolume > 0 ? <FaVolumeHigh /> : <FaVolumeXmark />}
-                                    Efek Suara
-                                </span>
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={soundEnabled}
-                                    aria-label="Aktifkan efek suara klik"
-                                    data-sound="none"
-                                    className={`${styles.iosSwitch} ${soundEnabled ? styles.iosSwitchOn : ''}`}
-                                    onClick={toggleSound}
-                                >
-                                    <span className={styles.iosSwitchThumb} />
-                                </button>
-                            </div>
-                            <div className={`${styles.volumeControlRow} ${!soundEnabled ? styles.volumeDisabled : ''}`}>
-                                <div className={styles.volumeHeader}>
-                                    <span>Volume</span>
-                                    <span className={styles.volumeValue}>{Math.round(soundVolume * 100)}%</span>
-                                </div>
-                                <input
-                                    type="range"
-                                    min={0}
-                                    max={100}
-                                    step={5}
-                                    value={Math.round(soundVolume * 100)}
-                                    disabled={!soundEnabled}
-                                    data-sound="none"
-                                    aria-label="Volume efek suara klik"
-                                    className={styles.volumeSlider}
-                                    style={{ '--vol-pct': `${Math.round(soundVolume * 100)}%` }}
-                                    onChange={(e) => setSoundVolume(Number(e.target.value) / 100)}
-                                    onPointerUp={() => {
-                                        if (soundEnabled && soundVolume > 0) playClick(soundVolume);
-                                    }}
-                                    onKeyUp={() => {
-                                        if (soundEnabled && soundVolume > 0) playClick(soundVolume);
-                                    }}
-                                />
-                            </div>
-                            <div className={styles.dropdownDivider} />
-                            <button
-                                type="button"
-                                className={styles.dropdownMenuBtn}
-                                onClick={() => {
-                                    navigate('/profile');
-                                    setShowSettingsDropdown(false);
-                                }}
-                            >
-                                <FaGear /> Edit Profile
-                            </button>
-                            <button
-                                type="button"
-                                className={styles.dropdownActionItemBtn}
-                                onClick={toggleFullscreen}
-                            >
-                                <span>{isFullscreen ? 'Keluar Layar Penuh' : 'Mode Layar Penuh'}</span>
-                            </button>
-                            <div className={styles.dropdownDivider} />
-                            <button
-                                type="button"
-                                className={`${styles.dropdownMenuBtn} ${styles.logoutBtn}`}
-                                onClick={triggerLogoutConfirmation}
-                            >
-                                <FaRightFromBracket /> Keluar Akun
-                            </button>
-                        </div>
-                    )}
-                </div>
+                <button
+                    type="button"
+                    className={styles.leaderboardHeaderBtn}
+                    onClick={() => navigate('/leaderboard', { state: { backTo: '/dashboard' } })}
+                    title="Papan Peringkat"
+                    aria-label="Buka Papan Peringkat"
+                >
+                    <FaTrophy aria-hidden="true" />
+                </button>
             </header>
 
-            {/* --- STATS ROW CARD --- */}
+            {/* --- COMPACT STATS ROW CARD --- */}
             <section className={styles.statsCard} aria-label="Ringkasan Statistik">
-                <div className={styles.statItem}>
-                    <FaStar className={styles.statIconStar} aria-hidden="true" />
-                    <div className={styles.statInfo}>
-                        <span className={styles.statLabelMixed}>Score</span>
+                <button
+                    type="button"
+                    className={styles.statItemBtn}
+                    onClick={() => navigate('/leaderboard', { state: { backTo: '/dashboard' } })}
+                    aria-label={`Score ${userScore}, buka papan peringkat`}
+                >
+                    <span className={styles.statLabelCompact}>Score</span>
+                    <div className={styles.statValueRow}>
+                        <FaStar className={styles.statIconStar} aria-hidden="true" />
                         <strong>{userScore.toLocaleString('id-ID')}</strong>
                     </div>
-                </div>
+                </button>
 
                 <div className={styles.divider} aria-hidden="true" />
 
-                <div className={styles.statItem}>
-                    <FaChartLine className={styles.statIconRank} aria-hidden="true" />
-                    <div className={styles.statInfo}>
-                        <span>RANK</span>
+                <button
+                    type="button"
+                    className={styles.statItemBtn}
+                    onClick={() => navigate('/leaderboard', { state: { backTo: '/dashboard' } })}
+                    aria-label={`Rank ${realRank}, buka papan peringkat`}
+                >
+                    <span className={styles.statLabelCompact}>Rank</span>
+                    <div className={styles.statValueRow}>
+                        <FaChartLine className={styles.statIconRank} aria-hidden="true" />
                         <strong>{rankLoading && realRank === '-' ? '...' : realRank}</strong>
                     </div>
-                </div>
+                </button>
 
                 <div className={styles.divider} aria-hidden="true" />
 
-                <div className={styles.statItem}>
-                    <FaCoins className={styles.statIconCoin} aria-hidden="true" />
-                    <div className={styles.statInfo}>
-                        <span>KOIN</span>
+                <button
+                    type="button"
+                    className={styles.statItemBtn}
+                    onClick={() => navigate('/toko', { state: { backTo: '/dashboard' } })}
+                    aria-label={`Koin ${userCoins}, buka toko`}
+                >
+                    <span className={styles.statLabelCompact}>Koin</span>
+                    <div className={styles.statValueRow}>
+                        <FaCoins className={styles.statIconCoin} aria-hidden="true" />
                         <strong>{userCoins.toLocaleString('id-ID')}</strong>
                     </div>
-                </div>
+                </button>
             </section>
 
             {/* --- SWIPEABLE CAROUSEL: MISI & KUIS SELESAI REVIEW --- */}
@@ -531,39 +412,11 @@ const DailyPathDashboard = () => {
                         </div>
                         <h3>Tips Pengalaman Belajar!</h3>
                         <p>
-                            Agar belajar dan kompetisi duel mabar kamu menjadi lebih fokus, imersif, dan bebas dari gangguan, kamu bisa mengaktifkan <strong>Mode Layar Penuh (Fullscreen)</strong> kapan saja melalui ikon <strong>Pengaturan</strong> di sebelah nama kamu!
+                            Agar belajar dan kompetisi duel mabar kamu menjadi lebih fokus, imersif, dan bebas dari gangguan, kamu bisa mengaktifkan <strong>Mode Layar Penuh (Fullscreen)</strong> kapan saja melalui menu <strong>Profil → Pengaturan</strong>!
                         </p>
                         <button type="button" className={styles.enterGameModeBtn} onClick={handleCloseInfoModal}>
                             Siap, Saya Mengerti!
                         </button>
-                    </div>
-                </div>
-            )}
-
-            {showLogoutModal && (
-                <div className={styles.logoutModalOverlay} onClick={() => setShowLogoutModal(false)}>
-                    <div className={styles.logoutModalContent} onClick={(e) => e.stopPropagation()}>
-                        <div className={styles.logoutWarnIcon}>
-                            <FaRightFromBracket />
-                        </div>
-                        <h3>Mau Keluar Sekarang?</h3>
-                        <p>Kamu harus memasukkan kembali email dan kata sandi pada sesi berikutnya untuk masuk ke dashboard.</p>
-                        <div className={styles.logoutModalActions}>
-                            <button
-                                type="button"
-                                className={styles.logoutCancelBtn}
-                                onClick={() => setShowLogoutModal(false)}
-                            >
-                                Batal
-                            </button>
-                            <button
-                                type="button"
-                                className={styles.logoutConfirmBtn}
-                                onClick={confirmSignOut}
-                            >
-                                Keluar
-                            </button>
-                        </div>
                     </div>
                 </div>
             )}

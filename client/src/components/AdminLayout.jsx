@@ -37,7 +37,14 @@ const getPageTitle = (pathname) => {
     if (segments.length >= 4) return 'Isi Bab';
     return 'Kelola Materi';
   }
-  if (pathname.startsWith('/admin/quiz')) return 'Kelola Kuis';
+  if (pathname.startsWith('/admin/quiz')) {
+    if (pathname.endsWith('/baru')) return 'Kuis Baru';
+    if (pathname.endsWith('/media')) return 'Media Paket Quiz';
+    if (pathname.endsWith('/edit')) return 'Edit Kuis';
+    const segments = pathname.split('/').filter(Boolean);
+    if (segments.length >= 4) return 'Isi Paket Quiz';
+    return 'Kelola Quiz';
+  }
   if (pathname.startsWith('/admin/setting')) return 'Pengaturan Aplikasi';
   return 'Ringkasan Admin';
 };

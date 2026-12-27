@@ -282,8 +282,8 @@
     height: 84px;
     border-radius: 50%;
     object-fit: cover;
-    border: 3px solid #2563eb;
-    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.15);
+    border: 1.5px solid var(--border-color, #e2e8f0);
+    box-shadow: none;
 }
 
 .fallbackAvatarDuelist {

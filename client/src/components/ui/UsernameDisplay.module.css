@@ -1,0 +1,56 @@
+/* client/src/components/ui/UsernameDisplay.module.css */
+/* Running text (marquee) halus khusus username yang mencapai 15 karakter */
+
+.marqueeViewport {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+}
+
+.marqueeTrack {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  animation: usernameMarquee 7.5s linear infinite;
+  will-change: transform;
+}
+
+.marqueeViewport:hover .marqueeTrack,
+.marqueeViewport:focus-within .marqueeTrack {
+  animation-play-state: paused;
+}
+
+.marqueeItem {
+  display: inline-block;
+  padding-right: 28px;
+}
+
+@keyframes usernameMarquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marqueeViewport {
+    -webkit-mask-image: none;
+    mask-image: none;
+    text-overflow: ellipsis;
+  }
+
+  .marqueeTrack {
+    animation: none;
+  }
+
+  .marqueeItemDuplicate {
+    display: none;
+  }
+}

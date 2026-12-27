@@ -18,8 +18,13 @@ import {
   FaClipboardList,
   FaFlagCheckered,
   FaBullseye,
+  FaShareNodes,
+  FaStar,
 } from 'react-icons/fa6';
+import { useAuth } from '../../contexts/AuthContext';
 import RichMathContent from './RichMathContent';
+import CelebrationBurst from './CelebrationBurst';
+import ShareResultModal from './ShareResultModal';
 import styles from './MateriLatihanPage.module.css';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -67,7 +72,9 @@ const MateriLatihanPage = ({
   nextMateri = null,
   onBackToMateri,
   onSelectNextMateri,
+  onFinishChange,
 }) => {
+  const { currentUser } = useAuth();
   const questions = useMemo(() => {
     const raw = Array.isArray(materi?.latihanSoal) ? materi.latihanSoal : [];
     return raw.filter((q) => q && typeof q === 'object' && String(q.question || '').trim());
@@ -77,6 +84,8 @@ const MateriLatihanPage = ({
   // key = index soal (0..n-1) -> index opsi yang dipilih user
   const [answers, setAnswers] = useState({});
   const [showSummary, setShowSummary] = useState(false);
+  const [burstCount, setBurstCount] = useState(0);
+  const [shareOpen, setShareOpen] = useState(false);
   const scrollBodyRef = useRef(null);
 
   useEffect(() => {
@@ -90,7 +99,15 @@ const MateriLatihanPage = ({
     setCurrentIdx(0);
     setAnswers({});
     setShowSummary(false);
+    setShareOpen(false);
   }, [materi?.id]);
+
+  // Beri tahu halaman induk apakah user sudah selesai latihan (atau tidak ada soal)
+  useEffect(() => {
+    if (typeof onFinishChange === 'function') {
+      onFinishChange(showSummary || questions.length === 0);
+    }
+  }, [showSummary, questions.length, onFinishChange]);
 
   const stats = useMemo(() => {
     let correct = 0;
@@ -134,11 +151,51 @@ const MateriLatihanPage = ({
     return { total, answered, correct, wrong, pct, currentStreak, bestStreak };
   }, [questions, answers]);
 
+  const resultHeadline =
+    stats.pct >= 90
+      ? 'Luar Biasa! Nilai Sempurna!'
+      : stats.pct >= 75
+        ? 'Kerja Bagus! Pemahaman Mantap'
+        : stats.pct >= 50
+          ? 'Cukup Baik, Terus Berlatih!'
+          : 'Jangan Menyerah, Yuk Coba Lagi!';
+
+  const shareSubtitle = `${mapelId || ''} · ${bab?.id ? bab.id.toUpperCase() : `BAB ${bab?.nomor || 1}`}`;
+  const shareUsername =
+    currentUser?.username || currentUser?.name || currentUser?.displayName || 'pelajar';
+
+  const sharePayload = useMemo(
+    () => ({
+      type: 'materi',
+      title: materi?.judul || 'Materi Belajar',
+      subtitle: shareSubtitle,
+      percent: stats.pct,
+      correct: stats.correct,
+      wrong: stats.wrong,
+      total: stats.total,
+      extraLabel: 'Streak',
+      extraValue: stats.bestStreak,
+      username: shareUsername,
+      headline: resultHeadline,
+    }),
+    [
+      materi?.judul,
+      shareSubtitle,
+      stats.pct,
+      stats.correct,
+      stats.wrong,
+      stats.total,
+      stats.bestStreak,
+      shareUsername,
+      resultHeadline,
+    ]
+  );
+
   if (questions.length === 0) {
     return (
       <div className={styles.shell}>
         <header className={styles.topBar}>
-          <button type="button" className={styles.backBtn} onClick={onBackToMateri}>
+          <button type="button" className={styles.backBtn} onClick={() => onBackToMateri(true)}>
             <FaArrowLeft aria-hidden="true" />
             <span>Kembali</span>
           </button>
@@ -154,7 +211,7 @@ const MateriLatihanPage = ({
             <p style={{ margin: 0, color: 'var(--text-color-muted)', fontSize: '0.9rem' }}>
               Latihan soal untuk materi ini belum ditambahkan.
             </p>
-            <button type="button" className={styles.primaryActionBtn} onClick={onBackToMateri}>
+            <button type="button" className={styles.primaryActionBtn} onClick={() => onBackToMateri(true)}>
               <FaBookOpen aria-hidden="true" />
               <span>Kembali ke Materi</span>
             </button>
@@ -190,12 +247,14 @@ const MateriLatihanPage = ({
     }
 
     setShowSummary(true);
+    setBurstCount((prev) => prev + 1);
   };
 
   const handleRestart = () => {
     setAnswers({});
     setCurrentIdx(0);
     setShowSummary(false);
+    setShareOpen(false);
   };
 
   const ringRadius = 58;
@@ -204,20 +263,23 @@ const MateriLatihanPage = ({
   const ringColor =
     stats.pct >= 80 ? '#16a34a' : stats.pct >= 60 ? 'var(--primary-color)' : '#f59e0b';
 
-  const resultHeadline =
-    stats.pct >= 90
-      ? 'Luar Biasa! Nilai Sempurna!'
-      : stats.pct >= 75
-        ? 'Kerja Bagus! Pemahaman Mantap'
-        : stats.pct >= 50
-          ? 'Cukup Baik, Terus Berlatih!'
-          : 'Jangan Menyerah, Yuk Coba Lagi!';
+  const tierKey = stats.pct >= 80 ? 'gold' : stats.pct >= 60 ? 'blue' : 'amber';
+  const tierLabel =
+    stats.pct >= 80
+      ? 'MATERI DIPAHAMI'
+      : stats.pct >= 60
+        ? 'PROGRES BAGUS'
+        : 'TERUS BERLATIH';
 
   return (
     <div className={styles.shell}>
       {/* Sticky Top Header */}
       <header className={styles.topBar}>
-        <button type="button" className={styles.backBtn} onClick={onBackToMateri}>
+        <button
+          type="button"
+          className={styles.backBtn}
+          onClick={() => onBackToMateri(showSummary)}
+        >
           <FaArrowLeft aria-hidden="true" />
           <span>Materi</span>
         </button>
@@ -247,7 +309,22 @@ const MateriLatihanPage = ({
         <div className={styles.container}>
           {showSummary ? (
             <>
-              <section className={styles.resultCard} aria-label="Ringkasan hasil latihan">
+              <section
+                className={`${styles.resultCard} ${styles[`tier_${tierKey}`]}`}
+                aria-label="Ringkasan hasil latihan"
+              >
+                <div className={styles.resultGlow} aria-hidden="true" />
+                <span className={styles.tierBadge}>
+                  {stats.pct >= 80 ? (
+                    <FaTrophy aria-hidden="true" />
+                  ) : stats.pct >= 60 ? (
+                    <FaStar aria-hidden="true" />
+                  ) : (
+                    <FaFire aria-hidden="true" />
+                  )}
+                  <span>{tierLabel}</span>
+                </span>
+
                 <div className={styles.ringWrap}>
                   <svg className={styles.ringSvg} viewBox="0 0 140 140" aria-hidden="true">
                     <circle className={styles.ringTrack} cx="70" cy="70" r={ringRadius} />
@@ -273,12 +350,12 @@ const MateriLatihanPage = ({
                 </p>
 
                 <div className={styles.statsGrid}>
-                  <div className={styles.statTile}>
+                  <div className={`${styles.statTile} ${styles.statTileCorrect}`}>
                     <FaCircleCheck className={styles.statIcon} style={{ color: 'var(--success-color)' }} aria-hidden="true" />
                     <span className={styles.statValue}>{stats.correct}</span>
                     <span className={styles.statLabel}>Benar</span>
                   </div>
-                  <div className={styles.statTile}>
+                  <div className={`${styles.statTile} ${styles.statTileWrong}`}>
                     <FaCircleXmark className={styles.statIcon} style={{ color: 'var(--danger-color)' }} aria-hidden="true" />
                     <span className={styles.statValue}>{stats.wrong}</span>
                     <span className={styles.statLabel}>Salah</span>
@@ -295,12 +372,25 @@ const MateriLatihanPage = ({
                   </div>
                 </div>
 
+                <button
+                  type="button"
+                  className={styles.shareHeroBtn}
+                  onClick={() => setShareOpen(true)}
+                >
+                  <FaShareNodes aria-hidden="true" />
+                  <span>Bagikan Hasil</span>
+                </button>
+
                 <div className={styles.resultActions}>
                   <button type="button" className={styles.navBtn} onClick={handleRestart}>
                     <FaRotateRight aria-hidden="true" />
                     <span>Ulangi Latihan</span>
                   </button>
-                  <button type="button" className={styles.navBtn} onClick={onBackToMateri}>
+                  <button
+                    type="button"
+                    className={styles.navBtn}
+                    onClick={() => onBackToMateri(true)}
+                  >
                     <FaBookOpen aria-hidden="true" />
                     <span>Kembali ke Materi</span>
                   </button>
@@ -582,6 +672,13 @@ const MateriLatihanPage = ({
           )}
         </div>
       </div>
+      {showSummary && burstCount > 0 && <CelebrationBurst key={burstCount} />}
+
+      <ShareResultModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        payload={sharePayload}
+      />
     </div>
   );
 };

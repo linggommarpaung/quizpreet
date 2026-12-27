@@ -3,16 +3,17 @@
 // dan pop-up detail ringkas pengguna (Top 10 row click & Top 3 avatar click).
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { toast } from 'react-hot-toast';
 import { db } from '../config/firebaseConfig';
 import styles from './LeaderboardPage.module.css';
-import { FaCrown, FaMedal, FaTrophy, FaStar, FaXmark } from 'react-icons/fa6';
+import { FaCrown, FaMedal, FaTrophy, FaStar, FaXmark, FaArrowLeft } from 'react-icons/fa6';
 import { useAuth } from '../contexts/AuthContext';
 import { readSessionCache, writeSessionCache } from '../utils/cache';
 import { followUser, unfollowUser } from '../services/followService';
 import UserQuickCardModal, { ConfirmUnfollowModal } from '../components/ui/UserQuickCardModal';
+import UsernameDisplay from '../components/ui/UsernameDisplay';
 
 const CACHE_KEY = 'qp_cached_leaderboard';
 
@@ -53,6 +54,7 @@ const LeaderboardSkeleton = () => (
 const LeaderboardPage = () => {
   const { getLeaderboardData, currentUser } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const initialCache = readSessionCache(CACHE_KEY, null);
   const [ranks, setRanks] = useState(Array.isArray(initialCache) ? initialCache : []);
   const [loading, setLoading] = useState(!Array.isArray(initialCache));
@@ -215,7 +217,7 @@ const LeaderboardPage = () => {
     const targetUid = targetUser?.id;
     if (!targetUid) return;
     setQuickCardUser(null);
-    navigate('/forum', { state: { openTab: 'chat', openChatUserId: targetUid } });
+    navigate('/chat', { state: { openChatUserId: targetUid } });
   };
 
   const renderRankRow = (player, rankLabel, isCurrentUser, animIndex = 0) => {
@@ -255,7 +257,7 @@ const LeaderboardPage = () => {
             )}
           </div>
           <span className={styles.name}>
-            {isCurrentUser ? 'Kamu (Peringkatmu)' : playerLabel}
+            {isCurrentUser ? 'Kamu (Peringkatmu)' : <UsernameDisplay text={playerLabel} maxWidth="148px" />}
           </span>
         </div>
         <div className={styles.rankRightSection}>
@@ -306,8 +308,20 @@ const LeaderboardPage = () => {
       {/* Bagian Atas Sticky: Judul + Podium Top 3 */}
       <div className={styles.stickyTopSection}>
         <header className={styles.headerArea}>
-          <h1 className={styles.title}>Papan Peringkat</h1>
-          <p className={styles.description}>Uji keahlian otakmu bersama jawara sekolah lainnya!</p>
+          <button
+            type="button"
+            className={styles.backIconBtn}
+            onClick={() => navigate(location.state?.backTo || '/dashboard')}
+            aria-label="Kembali"
+            title="Kembali"
+          >
+            <FaArrowLeft aria-hidden="true" />
+          </button>
+          <div className={styles.headerTextCenter}>
+            <h1 className={styles.title}>Papan Peringkat</h1>
+            <p className={styles.description}>Uji keahlian otakmu bersama jawara sekolah lainnya!</p>
+          </div>
+          <div className={styles.headerSpacer} aria-hidden="true" />
         </header>
 
         {hasData && (
@@ -345,7 +359,7 @@ const LeaderboardPage = () => {
                   </div>
                   <div className={styles.podiumInfo}>
                     <span className={styles.podiumName}>
-                      {isMe ? 'Kamu' : playerLabel}
+                      {isMe ? 'Kamu' : <UsernameDisplay text={playerLabel} maxWidth="82px" />}
                     </span>
                     <span className={styles.podiumScore}>
                       <FaStar className={styles.starIconMini} />

@@ -76,16 +76,16 @@
     50% { opacity: 0.95; transform: scale(1.15); }
 }
 
-/* ==================== FLOATING TRANSPARENT GLASS BOTTOM DOCK ==================== */
+/* ==================== FLOATING COMPACT GLASS BOTTOM DOCK ==================== */
 .navContainerFixed {
     position: fixed;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    bottom: max(10px, env(safe-area-inset-bottom));
     left: 0;
     right: 0;
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 0 12px;
+    padding: 0 14px;
     background: transparent;
     border-top: none;
     pointer-events: none;
@@ -99,9 +99,9 @@
     grid-template-columns: repeat(var(--item-count, 5), 1fr);
     align-items: center;
     width: 100%;
-    max-width: 404px;
-    padding: 6px;
-    border-radius: 26px;
+    max-width: 344px;
+    padding: 5px;
+    border-radius: 22px;
     background: var(--ml-glass-bg);
     backdrop-filter: blur(26px) saturate(190%);
     -webkit-backdrop-filter: blur(26px) saturate(190%);
@@ -151,15 +151,15 @@
 /* Pil kaca buram yang meluncur mengikuti tab aktif */
 .glassActivePill {
     position: absolute;
-    top: 6px;
-    bottom: 6px;
-    left: 6px;
-    width: calc((100% - 12px) / var(--item-count, 5));
-    border-radius: 20px;
+    top: 5px;
+    bottom: 5px;
+    left: 5px;
+    width: calc((100% - 10px) / var(--item-count, 5));
+    border-radius: 17px;
     background: var(--ml-glass-pill);
     border: 1px solid var(--ml-glass-pill-border);
     box-shadow:
-        0 6px 16px -8px rgba(29, 144, 245, 0.4),
+        0 5px 14px -7px rgba(29, 144, 245, 0.38),
         inset 0 1px 0 rgba(255, 255, 255, 0.85);
     transform: translate3d(calc(var(--active-idx, 0) * 100%), 0, 0);
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
@@ -170,7 +170,7 @@
 
 :global([data-theme='dark']) .glassActivePill {
     box-shadow:
-        0 6px 18px -8px rgba(56, 189, 248, 0.45),
+        0 5px 16px -7px rgba(56, 189, 248, 0.42),
         inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
@@ -183,12 +183,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    min-height: 52px;
-    padding: 8px 4px;
-    border-radius: 20px;
+    gap: 2px;
+    min-height: 44px;
+    padding: 5px 2px;
+    border-radius: 17px;
     color: var(--text-color-muted);
     font-family: inherit;
+    cursor: pointer;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
     transition: color 0.18s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
@@ -202,12 +203,12 @@
 }
 
 .navIcon {
-    font-size: 1.24rem;
-    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    font-size: 1.08rem;
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .navLabel {
-    font-size: 0.69rem;
+    font-size: 0.62rem;
     font-weight: 700;
     line-height: 1.05;
     letter-spacing: -0.01em;
@@ -219,7 +220,7 @@
 
 @media (min-width: 768px) {
     .qpNavItem:hover:not(.active) { color: var(--primary-color); }
-    .qpNavItem:hover:not(.active) .navIcon { transform: translateY(-2px); }
+    .qpNavItem:hover:not(.active) .navIcon { transform: translateY(-1px); }
 }
 
 /* ==================== STICKY SUB NAV FORUM ==================== */

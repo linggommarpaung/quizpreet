@@ -103,7 +103,7 @@
   flex-direction: column;
   overflow: hidden;
   min-height: 0;
-  padding: 14px 16px 0;
+  padding: max(18px, env(safe-area-inset-top)) 16px 0;
   box-sizing: border-box;
 }
 
@@ -115,17 +115,111 @@
   box-sizing: border-box;
 }
 
+.directMateriHeader {
+  flex-shrink: 0;
+  padding: 2px 2px 14px;
+}
+
 .sectionHeaderTitle {
-  font-size: 1.05rem;
+  font-size: 1.24rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: #0f172a;
-  margin: 2px 2px 12px;
+  color: var(--text-color);
+  margin: 0 0 3px;
   flex-shrink: 0;
 }
-:global([data-theme='dark']) .sectionHeaderTitle,
-:global(.dark) .sectionHeaderTitle {
-  color: #f1f5f9;
+
+.sectionHeaderSub {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-color-muted);
+}
+
+.levelSwitcherCard {
+  flex-shrink: 0;
+  margin: 0 0 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 6px 18px -12px rgba(15, 23, 42, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+:global([data-theme='dark']) .levelSwitcherCard,
+:global(.dark) .levelSwitcherCard {
+  background-color: #0f1b31;
+  border-color: #1e3357;
+}
+
+.levelSwitcherHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.levelSwitcherTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text-color);
+  letter-spacing: 0.01em;
+}
+
+.levelSwitcherTitle svg {
+  color: var(--primary-color);
+  font-size: 0.78rem;
+}
+
+.levelSwitcherHint {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-color-muted);
+}
+
+.levelSegmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: var(--background-color);
+  border: 1px solid var(--border-color);
+}
+
+.levelOptionBtn {
+  border: none;
+  border-radius: 9px;
+  padding: 8px 6px;
+  background-color: transparent;
+  color: var(--text-color-muted);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  white-space: nowrap;
+}
+
+.levelOptionBtn:hover {
+  color: var(--text-color);
+}
+
+.levelOptionBtnActive {
+  background-color: var(--primary-color);
+  color: #ffffff;
+  box-shadow: 0 6px 14px -8px rgba(29, 144, 245, 0.65);
+}
+
+.levelOptionBtnActive:hover {
+  color: #ffffff;
 }
 
 /* AREA KONTROLLER SCROLL INTERNAL */
