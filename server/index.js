@@ -17,6 +17,12 @@ app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', message: 'Server Realtime Quizpreet Berjalan!' });
 });
 
+app.get('/sw.js', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.sendFile(path.join(clientDistPath, 'sw.js'));
+});
+
 app.use(express.static(clientDistPath));
 
 const server = http.createServer(app);

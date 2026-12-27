@@ -28,6 +28,7 @@ import {
 } from 'react-icons/fa6';
 import { db } from '../../config/firebaseConfig';
 import { useSocket } from '../../contexts/SocketContext';
+import { showSystemNotification } from '../../utils/notifications';
 import UsernameDisplay from './UsernameDisplay';
 import {
   followUser,
@@ -1169,13 +1170,26 @@ const ChatDashboardSection = ({
               onClick={async () => {
                 const res = await requestNotificationPermission?.();
                 if (res === 'granted') {
-                  toast.success('Notifikasi pesan aktif.');
+                  toast.success('Notifikasi bar aktif.');
+                  showSystemNotification({
+                    title: 'Notifikasi QuizPride Aktif',
+                    body: 'Pesan baru akan muncul langsung di notification bar kamu.',
+                    tag: 'qp-notif-ready',
+                  });
+                } else if (res === 'denied') {
+                  toast.error('Izin notifikasi ditolak. Aktifkan di pengaturan situs browser.');
                 }
               }}
             >
               <FaBell size={12} aria-hidden="true" />
-              <span>Aktifkan notifikasi pesan agar tetap tahu saat tab tertutup</span>
+              <span>Aktifkan notifikasi bar agar pesan baru muncul di layar</span>
             </button>
+          )}
+          {notificationPermission === 'denied' && (
+            <div className={styles.notifBlockedHint}>
+              <FaBell size={11} aria-hidden="true" />
+              <span>Notifikasi bar diblokir browser — izinkan di Pengaturan Situs agar muncul.</span>
+            </div>
           )}
 
           <div className={styles.waTabRow} role="tablist" aria-label="Pilih ruang obrolan">

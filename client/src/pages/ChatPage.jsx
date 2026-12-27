@@ -23,9 +23,15 @@ const ChatPage = () => {
   const { onlineUserIds } = useSocket();
   const { currentUser } = useAuth();
 
-  const [initialChatUserId, setInitialChatUserId] = useState(
-    () => location.state?.openChatUserId || null
-  );
+  const [initialChatUserId, setInitialChatUserId] = useState(() => {
+    if (location.state?.openChatUserId) return location.state.openChatUserId;
+    try {
+      const params = new URLSearchParams(location.search);
+      return params.get('user') || null;
+    } catch {
+      return null;
+    }
+  });
   const [chatMessages, setChatMessages] = useState([]);
   const [loadingGlobalChat, setLoadingGlobalChat] = useState(true);
   const [globalChatPermissionDenied, setGlobalChatPermissionDenied] = useState(false);
@@ -39,8 +45,30 @@ const ChatPage = () => {
     if (incomingChatUid) {
       setInitialChatUserId(incomingChatUid);
       navigate(location.pathname, { replace: true, state: null });
+      return;
     }
-  }, [location.state, location.pathname, navigate]);
+    try {
+      const params = new URLSearchParams(location.search);
+      const queryUid = params.get('user');
+      if (queryUid) {
+        setInitialChatUserId(queryUid);
+        navigate(location.pathname, { replace: true });
+      }
+    } catch {
+      // Abaikan error parsing URL
+    }
+  }, [location.state, location.search, location.pathname, navigate]);
+
+  useEffect(() => {
+    const handleOpenChatFromNotif = (event) => {
+      const peerUid = event?.detail?.peerUid;
+      if (peerUid) {
+        setInitialChatUserId(peerUid);
+      }
+    };
+    window.addEventListener('qp-open-chat', handleOpenChatFromNotif);
+    return () => window.removeEventListener('qp-open-chat', handleOpenChatFromNotif);
+  }, []);
 
   // Sinkronisasi real-time obrolan global dari Firestore: globalChat/{uid}/pesan/{msgId}
   useEffect(() => {

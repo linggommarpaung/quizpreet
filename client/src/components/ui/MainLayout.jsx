@@ -54,6 +54,19 @@ const MainLayout = ({ children }) => {
         setExitPrompt(null);
     }, [location.pathname]);
 
+    useEffect(() => {
+        const handleOpenChatFromNotif = (event) => {
+            const peerUid = event?.detail?.peerUid || '';
+            if (location.pathname !== '/chat') {
+                navigate('/chat', {
+                    state: peerUid ? { openChatUserId: peerUid } : null,
+                });
+            }
+        };
+        window.addEventListener('qp-open-chat', handleOpenChatFromNotif);
+        return () => window.removeEventListener('qp-open-chat', handleOpenChatFromNotif);
+    }, [location.pathname, navigate]);
+
     const getActiveNav = () => {
         const path = location.pathname;
         if (path.includes('chat')) return 'forum';

@@ -12,6 +12,12 @@ import { SOCKET_URL } from '../config/socketConfig';
 import { subscribeChatInbox, buildMessagePreview } from '../services/chatService';
 import { playMessageNotificationSound } from '../utils/sound';
 import { PRESENCE_HEARTBEAT_MS } from '../utils/presence';
+import {
+  getNotificationPermission,
+  registerNotificationServiceWorker,
+  requestBrowserNotificationPermission,
+  showSystemNotification,
+} from '../utils/notifications';
 
 const SocketContext = createContext(null);
 
@@ -29,10 +35,7 @@ const readSoundPrefs = () => {
   }
 };
 
-const getInitialNotificationPermission = () => {
-  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
-  return window.Notification.permission;
-};
+const getInitialNotificationPermission = () => getNotificationPermission();
 
 export const SocketProvider = ({ children }) => {
   const { currentUser, isEmailVerified } = useAuth();
@@ -64,17 +67,44 @@ export const SocketProvider = ({ children }) => {
   }, []);
 
   const requestNotificationPermission = useCallback(async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      setNotificationPermission('unsupported');
-      return 'unsupported';
+    const result = await requestBrowserNotificationPermission();
+    setNotificationPermission(result);
+    return result;
+  }, []);
+
+  // Daftarkan Service Worker notifikasi & sinkronkan izin + klik notifikasi ke aplikasi
+  useEffect(() => {
+    registerNotificationServiceWorker();
+
+    const syncPermission = () => {
+      setNotificationPermission(getNotificationPermission());
+    };
+
+    const handleSwMessage = (event) => {
+      const payload = event?.data;
+      if (payload?.type === 'QP_OPEN_CHAT') {
+        window.dispatchEvent(
+          new CustomEvent('qp-open-chat', {
+            detail: { peerUid: payload.peerUid || '', url: payload.url || '/chat' },
+          })
+        );
+      }
+    };
+
+    window.addEventListener('focus', syncPermission);
+    document.addEventListener('visibilitychange', syncPermission);
+    const hasSw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+    if (hasSw) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
     }
-    try {
-      const result = await window.Notification.requestPermission();
-      setNotificationPermission(result);
-      return result;
-    } catch {
-      return window.Notification.permission;
-    }
+
+    return () => {
+      window.removeEventListener('focus', syncPermission);
+      document.removeEventListener('visibilitychange', syncPermission);
+      if (hasSw) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
+    };
   }, []);
 
   const emitTypingStart = useCallback(
@@ -289,9 +319,8 @@ export const SocketProvider = ({ children }) => {
     const triggerIncomingAlert = (entry) => {
       const senderName = entry.lastSenderName || 'Teman';
       const preview = buildMessagePreview(entry.lastMessage || 'Pesan baru', 80);
-      const isViewingThisRoom =
-        document.visibilityState === 'visible' &&
-        activeChatRoomUidRef.current === entry.peerUid;
+      const isTabHidden = document.visibilityState === 'hidden';
+      const isViewingThisRoom = !isTabHidden && activeChatRoomUidRef.current === entry.peerUid;
 
       if (isViewingThisRoom) return;
 
@@ -300,37 +329,23 @@ export const SocketProvider = ({ children }) => {
         playMessageNotificationSound(volume);
       }
 
-      if (
-        document.visibilityState === 'hidden' &&
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        window.Notification.permission === 'granted'
-      ) {
-        try {
-          const notif = new window.Notification(senderName, {
-            body: preview,
-            tag: `qp-chat-${entry.peerUid}`,
-            renotify: true,
-          });
-          notif.onclick = () => {
-            try {
-              window.focus();
-            } catch {
-              // Abaikan bila browser menolak fokus otomatis
-            }
-            notif.close();
-          };
-        } catch {
-          // Abaikan jika lingkungan iframe memblokir Notification API
-        }
-        return;
-      }
-
-      toast(`${senderName}: ${preview}`, {
-        id: `qp-msg-${entry.peerUid}`,
-        icon: '💬',
-        duration: 3800,
+      // Tampilkan di notification bar OS/browser (baik saat tab tersembunyi
+      // maupun saat berada di halaman lain selain ruang obrolan pengirim).
+      showSystemNotification({
+        title: senderName,
+        body: preview,
+        tag: `qp-chat-${entry.peerUid}`,
+        peerUid: entry.peerUid,
       });
+
+      // Saat pengguna masih membuka aplikasi di halaman lain, tampilkan juga toast ringan
+      if (!isTabHidden) {
+        toast(`${senderName}: ${preview}`, {
+          id: `qp-msg-${entry.peerUid}`,
+          icon: '💬',
+          duration: 3800,
+        });
+      }
     };
 
     const unsubscribe = subscribeChatInbox(
