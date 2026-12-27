@@ -104,6 +104,7 @@ export const fetchAllMapelPaket = async () => {
         id: paket.id,
         nomor: Number(paket.nomor) || Number(String(paket.id).replace(/[^\d]/g, '')) || 1,
         judul: paket.judul || formatPaketLabel(paket),
+        tingkat: normalizeAdminLevel(paket.tingkat),
         createdAt: paket.createdAt || null,
       });
     });
@@ -130,6 +131,7 @@ export const fetchPaketInfo = async (mapelId, paketId) => {
       id: paketId,
       nomor: fallbackNomor,
       judul: `Paket ${fallbackNomor}`,
+      tingkat: 'semua',
     };
   }
 
@@ -144,11 +146,12 @@ export const fetchPaketInfo = async (mapelId, paketId) => {
     id: paketId,
     nomor,
     judul: found?.judul || `Paket ${nomor}`,
+    tingkat: normalizeAdminLevel(found?.tingkat),
   };
 };
 
 // Buat paket quiz baru di dokumen `quiz/{mapelId}` -> paketList
-export const createPaket = async ({ mapelId, judul, nomor }) => {
+export const createPaket = async ({ mapelId, judul, nomor, tingkat = 'semua' }) => {
   const cleanMapelId = mapelId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   const cleanJudul = judul.trim();
   if (!cleanMapelId) throw new Error('Kode mapel tidak valid.');
@@ -174,6 +177,7 @@ export const createPaket = async ({ mapelId, judul, nomor }) => {
     id: paketId,
     nomor: nextNomor,
     judul: cleanJudul,
+    tingkat: normalizeAdminLevel(tingkat),
     createdAt: new Date().toISOString(),
   };
 
@@ -194,6 +198,47 @@ export const createPaket = async ({ mapelId, judul, nomor }) => {
     mapelId: cleanMapelId,
     mapelNama: existingData.nama || getMapelLabel(cleanMapelId),
     ...newPaket,
+  };
+};
+
+// Perbarui metadata paket quiz (judul / kategori tingkat jalur belajar) di `quiz/{mapelId}.paketList`
+export const updatePaket = async (mapelId, paketId, { judul, tingkat }) => {
+  const mapelRef = doc(db, 'quiz', mapelId);
+  const mapelSnap = await getDoc(mapelRef);
+  if (!mapelSnap.exists()) {
+    throw new Error(`Dokumen mapel quiz ${mapelId} tidak ditemukan.`);
+  }
+  const data = mapelSnap.data() || {};
+  const existingList = Array.isArray(data.paketList) ? data.paketList : [];
+  let updatedItem = null;
+
+  const nextList = existingList.map((paket) => {
+    if (paket?.id !== paketId) return paket;
+    const nextJudul =
+      judul !== undefined && String(judul).trim() ? String(judul).trim() : paket.judul;
+    const nextTingkat =
+      tingkat !== undefined ? normalizeAdminLevel(tingkat) : normalizeAdminLevel(paket.tingkat);
+    updatedItem = {
+      ...paket,
+      judul: nextJudul,
+      tingkat: nextTingkat,
+    };
+    return updatedItem;
+  });
+
+  if (!updatedItem) {
+    throw new Error(`Paket "${paketId}" tidak ditemukan pada mapel ${mapelId}.`);
+  }
+
+  await updateDoc(mapelRef, {
+    paketList: nextList,
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    mapelId,
+    mapelNama: data.nama || getMapelLabel(mapelId),
+    ...updatedItem,
   };
 };
 
@@ -256,12 +301,10 @@ export const fetchQuizSetsInPaket = async (mapelId, paketId) => {
   }
 };
 
-// Ambil seluruh kuis aktif (tayang) untuk sisi user dalam satu paket (opsional filter jalur belajar)
-export const fetchActiveQuizSetsInPaket = async (mapelId, paketId, level = null) => {
+// Ambil seluruh kuis aktif (tayang) untuk sisi user dalam satu paket (pengelompokan kategori mengikuti paket)
+export const fetchActiveQuizSetsInPaket = async (mapelId, paketId) => {
   const allItems = await fetchQuizSetsInPaket(mapelId, paketId);
-  return allItems.filter(
-    (item) => isQuizActive(item) && (!level || matchesLearningLevel(item.tingkat, level))
-  );
+  return allItems.filter((item) => isQuizActive(item));
 };
 
 // Ambil 1 dokumen kuis untuk edit / main
@@ -281,10 +324,12 @@ export const createQuizSet = async (mapelId, paketId, { judul, status, index, ti
     judul: judul.trim(),
     status: status || 'Aktif',
     index: Math.max(0, Math.floor(Number(index) || 0)),
-    tingkat: normalizeAdminLevel(tingkat),
     soal: normalizedSoal,
     questionCount: normalizedSoal.length,
   };
+  if (tingkat !== undefined) {
+    payload.tingkat = normalizeAdminLevel(tingkat);
+  }
   const createdRef = await addDoc(colRef, payload);
   return { id: createdRef.id, ...payload };
 };
@@ -333,7 +378,9 @@ export const fetchQuizSummaryStats = async (level = null) => {
     mapelDocs.map(async ({ id: mapelId, data }) => {
       const mapelNama = data.nama || getMapelLabel(mapelId);
       const paketList = Array.isArray(data.paketList)
-        ? data.paketList.filter((p) => p && p.id)
+        ? data.paketList.filter(
+            (p) => p && p.id && (!level || matchesLearningLevel(p.tingkat, level))
+          )
         : [];
 
       const paketCounts = await Promise.all(
@@ -346,12 +393,10 @@ export const fetchQuizSummaryStats = async (level = null) => {
             qSnap.forEach((qDoc) => {
               const qData = qDoc.data() || {};
               if (isQuizActive(qData)) {
-                if (!level || matchesLearningLevel(qData?.tingkat, level)) {
-                  aktif += 1;
-                  totalSoal += Array.isArray(qData.soal)
-                    ? qData.soal.length
-                    : Number(qData.questionCount) || 0;
-                }
+                aktif += 1;
+                totalSoal += Array.isArray(qData.soal)
+                  ? qData.soal.length
+                  : Number(qData.questionCount) || 0;
               } else {
                 draft += 1;
               }
@@ -439,14 +484,16 @@ export const fetchPaketListWithQuizCount = async (mapelId, level = null) => {
 
   const data = mapelSnap.data() || {};
   const paketList = Array.isArray(data.paketList)
-    ? data.paketList.filter((p) => p && p.id)
+    ? data.paketList.filter(
+        (p) => p && p.id && (!level || matchesLearningLevel(p.tingkat, level))
+      )
     : [];
 
   const enriched = await Promise.all(
     paketList.map(async (paket) => {
       const nomor = Number(paket.nomor) || Number(String(paket.id).replace(/[^\d]/g, '')) || 1;
       try {
-        const items = await fetchActiveQuizSetsInPaket(mapelId, paket.id, level);
+        const items = await fetchActiveQuizSetsInPaket(mapelId, paket.id);
         const totalSoal = items.reduce(
           (acc, q) => acc + (Array.isArray(q.soal) ? q.soal.length : Number(q.questionCount) || 0),
           0
@@ -457,6 +504,7 @@ export const fetchPaketListWithQuizCount = async (mapelId, level = null) => {
           id: paket.id,
           nomor,
           judul: paket.judul || `Paket ${nomor}`,
+          tingkat: normalizeAdminLevel(paket.tingkat),
           quizCount: items.length,
           totalSoal,
         };
@@ -467,6 +515,7 @@ export const fetchPaketListWithQuizCount = async (mapelId, level = null) => {
           id: paket.id,
           nomor,
           judul: paket.judul || `Paket ${nomor}`,
+          tingkat: normalizeAdminLevel(paket.tingkat),
           quizCount: 0,
           totalSoal: 0,
         };

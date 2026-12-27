@@ -1,7 +1,7 @@
 // client/src/utils/presence.js
 // Konstanta dan helper status online berbasis visibilitas tab (efisien & akurat).
 
-export const PRESENCE_OFFLINE_DELAY_MS = 10_000; // Offline otomatis 10 detik setelah tab tidak dibuka
+export const PRESENCE_OFFLINE_DELAY_MS = 0; // Langsung offline seketika saat tab ditinggalkan
 export const PRESENCE_HEARTBEAT_MS = 60_000; // Perbarui lastSeen setiap 60 detik hanya saat tab aktif
 export const PRESENCE_STALE_WINDOW_MS = 150_000; // Dianggap offline bila lastSeen lebih dari 2,5 menit lalu
 
@@ -17,7 +17,7 @@ export const toPresenceMillis = (value) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
-export const isUserPresenceOnline = (userObj, onlineUserIds = []) => {
+export const isUserPresenceOnline = (userObj, onlineUserIds = [], nowMs = Date.now()) => {
   if (!userObj) return false;
   const uid = userObj.uid || userObj.id;
   if (uid && Array.isArray(onlineUserIds) && onlineUserIds.includes(uid)) {
@@ -30,5 +30,5 @@ export const isUserPresenceOnline = (userObj, onlineUserIds = []) => {
     // Dokumen lama tanpa lastSeen tetap menghormati flag isOnline yang tertulis.
     return true;
   }
-  return Date.now() - lastSeenMs < PRESENCE_STALE_WINDOW_MS;
+  return nowMs - lastSeenMs < PRESENCE_STALE_WINDOW_MS;
 };

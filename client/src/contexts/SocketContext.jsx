@@ -1,52 +1,177 @@
 // client/src/contexts/SocketContext.jsx
-// Mengelola koneksi Socket.IO dan status kehadiran (online/offline) berbasis tab aktif secara efisien.
+// Mengelola koneksi Socket.IO, status online instan berbasis tab aktif,
+// indikator sedang mengetik khusus chat pribadi, serta notifikasi pesan real-time.
 
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { toast } from 'react-hot-toast';
 import { db } from '../config/firebaseConfig';
 import { useAuth } from './AuthContext';
 import { SOCKET_URL } from '../config/socketConfig';
-import {
-  PRESENCE_HEARTBEAT_MS,
-  PRESENCE_OFFLINE_DELAY_MS,
-} from '../utils/presence';
+import { subscribeChatInbox, buildMessagePreview } from '../services/chatService';
+import { playMessageNotificationSound } from '../utils/sound';
+import { PRESENCE_HEARTBEAT_MS } from '../utils/presence';
 
 const SocketContext = createContext(null);
 
 export const useSocket = () => useContext(SocketContext);
 
+const readSoundPrefs = () => {
+  try {
+    const enabledRaw = localStorage.getItem('qp_sound_enabled');
+    const volumeRaw = parseFloat(localStorage.getItem('qp_sound_volume'));
+    const enabled = enabledRaw === null ? true : enabledRaw === 'true';
+    const volume = Number.isFinite(volumeRaw) ? Math.max(0, Math.min(1, volumeRaw)) : 0.6;
+    return { enabled, volume };
+  } catch {
+    return { enabled: true, volume: 0.6 };
+  }
+};
+
+const getInitialNotificationPermission = () => {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return window.Notification.permission;
+};
+
 export const SocketProvider = ({ children }) => {
   const { currentUser, isEmailVerified } = useAuth();
   const [socket, setSocket] = useState(null);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
+  const [typingByUser, setTypingByUser] = useState({});
+  const [inboxByUser, setInboxByUser] = useState({});
+  const [unreadPerUser, setUnreadPerUser] = useState({});
   const [totalUnreadCount, setTotalUnreadCount] = useState(0);
-  const [unreadPerUser, setUnreadPerUser] = useState({}); // Format: { uid_teman: jumlah_unread }
+  const [inboxPermissionDenied, setInboxPermissionDenied] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState(
+    getInitialNotificationPermission
+  );
 
   const userNameRef = useRef('Siswa');
   const currentOnlineStateRef = useRef(null);
   const lastDbWriteAtRef = useRef(0);
-  const offlineTimerRef = useRef(null);
+  const activeChatRoomUidRef = useRef(null);
+  const inboxInitializedRef = useRef(false);
+  const prevInboxRef = useRef({});
+  const typingTimersRef = useRef(new Map());
 
   useEffect(() => {
     userNameRef.current = currentUser?.username || currentUser?.name || 'Siswa';
   }, [currentUser?.username, currentUser?.name]);
 
-  // 1. Efek Manajemen Koneksi Socket Global
+  const setActiveChatRoomUid = useCallback((peerUid) => {
+    activeChatRoomUidRef.current = peerUid || null;
+  }, []);
+
+  const requestNotificationPermission = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotificationPermission('unsupported');
+      return 'unsupported';
+    }
+    try {
+      const result = await window.Notification.requestPermission();
+      setNotificationPermission(result);
+      return result;
+    } catch {
+      return window.Notification.permission;
+    }
+  }, []);
+
+  const emitTypingStart = useCallback(
+    (recipientUid) => {
+      if (!socket || !currentUser?.uid || !recipientUid || recipientUid === currentUser.uid) {
+        return;
+      }
+      socket.emit('typing_start', {
+        senderUid: currentUser.uid,
+        recipientUid,
+      });
+    },
+    [socket, currentUser?.uid]
+  );
+
+  const emitTypingStop = useCallback(
+    (recipientUid) => {
+      if (!socket || !currentUser?.uid || !recipientUid || recipientUid === currentUser.uid) {
+        return;
+      }
+      socket.emit('typing_stop', {
+        senderUid: currentUser.uid,
+        recipientUid,
+      });
+    },
+    [socket, currentUser?.uid]
+  );
+
+  // 1. Efek Manajemen Koneksi Socket Global + Indikator Sedang Mengetik (khusus chat pribadi)
   useEffect(() => {
     const newSocket = io(SOCKET_URL);
     setSocket(newSocket);
 
+    const typingTimers = typingTimersRef.current;
+
+    const clearSenderTyping = (senderUid) => {
+      const prevTimer = typingTimers.get(senderUid);
+      if (prevTimer) {
+        window.clearTimeout(prevTimer);
+        typingTimers.delete(senderUid);
+      }
+      setTypingByUser((prev) => {
+        if (!prev[senderUid]) return prev;
+        const next = { ...prev };
+        delete next[senderUid];
+        return next;
+      });
+    };
+
     newSocket.on('list_online_users', (userIds) => {
-      setOnlineUserIds(Array.isArray(userIds) ? userIds : []);
+      const safeIds = Array.isArray(userIds) ? userIds : [];
+      setOnlineUserIds(safeIds);
+      // Hapus status mengetik bila pengirim langsung offline
+      setTypingByUser((prev) => {
+        const keys = Object.keys(prev);
+        if (keys.length === 0) return prev;
+        let changed = false;
+        const next = { ...prev };
+        keys.forEach((uid) => {
+          if (!safeIds.includes(uid)) {
+            delete next[uid];
+            const timerId = typingTimers.get(uid);
+            if (timerId) {
+              window.clearTimeout(timerId);
+              typingTimers.delete(uid);
+            }
+            changed = true;
+          }
+        });
+        return changed ? next : prev;
+      });
+    });
+
+    newSocket.on('private_typing', ({ senderUid, isTyping }) => {
+      if (!senderUid || typeof senderUid !== 'string') return;
+      if (isTyping) {
+        const prevTimer = typingTimers.get(senderUid);
+        if (prevTimer) window.clearTimeout(prevTimer);
+        setTypingByUser((prev) => (prev[senderUid] ? prev : { ...prev, [senderUid]: true }));
+        const autoClearId = window.setTimeout(() => {
+          clearSenderTyping(senderUid);
+        }, 4000);
+        typingTimers.set(senderUid, autoClearId);
+      } else {
+        clearSenderTyping(senderUid);
+      }
     });
 
     return () => {
+      typingTimers.forEach((timerId) => window.clearTimeout(timerId));
+      typingTimers.clear();
       newSocket.disconnect();
     };
   }, []);
 
-  // 2. Efek Presence Cerdas: aktif saat tab dibuka, otomatis offline 10 detik setelah tab ditinggalkan
+  // 2. Efek Presence Instan via Socket.IO + sinkronisasi Firestore:
+  // Langsung Offline saat meninggalkan tab (tanpa delay), langsung Online saat tab dibuka kembali.
   useEffect(() => {
     const uid = currentUser?.uid;
     if (!uid || !isEmailVerified) {
@@ -55,13 +180,6 @@ export const SocketProvider = ({ children }) => {
     }
 
     const userDocRef = doc(db, 'users', uid);
-
-    const clearOfflineTimer = () => {
-      if (offlineTimerRef.current) {
-        window.clearTimeout(offlineTimerRef.current);
-        offlineTimerRef.current = null;
-      }
-    };
 
     const emitSocketPresence = (online) => {
       if (!socket) return;
@@ -93,31 +211,20 @@ export const SocketProvider = ({ children }) => {
     };
 
     const setOnlineNow = (forceHeartbeat = false) => {
-      clearOfflineTimer();
       emitSocketPresence(true);
       writeFirestorePresence(true, forceHeartbeat);
     };
 
     const setOfflineNow = () => {
-      clearOfflineTimer();
       emitSocketPresence(false);
       writeFirestorePresence(false, false);
-    };
-
-    const scheduleOffline = () => {
-      clearOfflineTimer();
-      offlineTimerRef.current = window.setTimeout(() => {
-        if (document.visibilityState === 'hidden') {
-          setOfflineNow();
-        }
-      }, PRESENCE_OFFLINE_DELAY_MS);
     };
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         setOnlineNow(false);
       } else {
-        scheduleOffline();
+        setOfflineNow();
       }
     };
 
@@ -137,11 +244,10 @@ export const SocketProvider = ({ children }) => {
       }
     };
 
-    // Status awal saat pengguna aktif & tab terbuka
     if (document.visibilityState === 'visible') {
       setOnlineNow(true);
     } else {
-      scheduleOffline();
+      setOfflineNow();
     }
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -150,7 +256,6 @@ export const SocketProvider = ({ children }) => {
     window.addEventListener('beforeunload', handlePageHide);
     socket?.on('connect', handleConnect);
 
-    // Heartbeat hemat kuota: hanya memperbarui lastSeen setiap 60 detik bila tab sedang terlihat
     const heartbeatId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         writeFirestorePresence(true, true);
@@ -158,7 +263,6 @@ export const SocketProvider = ({ children }) => {
     }, PRESENCE_HEARTBEAT_MS);
 
     return () => {
-      clearOfflineTimer();
       window.clearInterval(heartbeatId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
@@ -168,14 +272,132 @@ export const SocketProvider = ({ children }) => {
     };
   }, [socket, currentUser?.uid, isEmailVerified]);
 
-  // 3. Pemantauan unread placeholder
+  // 3. Sinkronisasi real-time ringkasan inbox pesan (unread count, preview, suara & notifikasi)
   useEffect(() => {
-    setTotalUnreadCount(0);
-    setUnreadPerUser({});
-  }, [currentUser?.uid]);
+    const uid = currentUser?.uid;
+    inboxInitializedRef.current = false;
+    prevInboxRef.current = {};
+
+    if (!uid || !isEmailVerified) {
+      setInboxByUser({});
+      setUnreadPerUser({});
+      setTotalUnreadCount(0);
+      setInboxPermissionDenied(false);
+      return undefined;
+    }
+
+    const triggerIncomingAlert = (entry) => {
+      const senderName = entry.lastSenderName || 'Teman';
+      const preview = buildMessagePreview(entry.lastMessage || 'Pesan baru', 80);
+      const isViewingThisRoom =
+        document.visibilityState === 'visible' &&
+        activeChatRoomUidRef.current === entry.peerUid;
+
+      if (isViewingThisRoom) return;
+
+      const { enabled, volume } = readSoundPrefs();
+      if (enabled && volume > 0) {
+        playMessageNotificationSound(volume);
+      }
+
+      if (
+        document.visibilityState === 'hidden' &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification.permission === 'granted'
+      ) {
+        try {
+          const notif = new window.Notification(senderName, {
+            body: preview,
+            tag: `qp-chat-${entry.peerUid}`,
+            renotify: true,
+          });
+          notif.onclick = () => {
+            try {
+              window.focus();
+            } catch {
+              // Abaikan bila browser menolak fokus otomatis
+            }
+            notif.close();
+          };
+        } catch {
+          // Abaikan jika lingkungan iframe memblokir Notification API
+        }
+        return;
+      }
+
+      toast(`${senderName}: ${preview}`, {
+        id: `qp-msg-${entry.peerUid}`,
+        icon: '💬',
+        duration: 3800,
+      });
+    };
+
+    const unsubscribe = subscribeChatInbox(
+      uid,
+      (nextMap) => {
+        const nextUnread = {};
+        let total = 0;
+
+        Object.values(nextMap).forEach((entry) => {
+          const count = entry.unreadCount || 0;
+          if (count > 0) {
+            nextUnread[entry.peerUid] = count;
+            total += count;
+          }
+
+          if (inboxInitializedRef.current) {
+            const prev = prevInboxRef.current[entry.peerUid];
+            const isIncoming = entry.lastSenderUid && entry.lastSenderUid !== uid;
+            const isNewerTimestamp =
+              entry.lastMessageAtMs > (prev?.lastMessageAtMs || 0);
+            const unreadIncreased = count > (prev?.unreadCount || 0);
+
+            if (isIncoming && (isNewerTimestamp || unreadIncreased)) {
+              triggerIncomingAlert(entry);
+            }
+          }
+        });
+
+        prevInboxRef.current = nextMap;
+        inboxInitializedRef.current = true;
+        setInboxPermissionDenied(false);
+        setInboxByUser(nextMap);
+        setUnreadPerUser(nextUnread);
+        setTotalUnreadCount(total);
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          setInboxPermissionDenied(true);
+          console.warn(
+            'Akses chatInbox belum diizinkan. Perbarui firestore.rules di Firebase Console.'
+          );
+        } else {
+          console.error('Gagal memantau ringkasan pesan:', err);
+        }
+      }
+    );
+
+    return () => unsubscribe();
+  }, [currentUser?.uid, isEmailVerified]);
 
   return (
-    <SocketContext.Provider value={{ socket, onlineUserIds, totalUnreadCount, unreadPerUser }}>
+    <SocketContext.Provider
+      value={{
+        socket,
+        onlineUserIds,
+        typingByUser,
+        emitTypingStart,
+        emitTypingStop,
+        inboxByUser,
+        unreadPerUser,
+        totalUnreadCount,
+        inboxPermissionDenied,
+        setActiveChatRoomUid,
+        notificationPermission,
+        requestNotificationPermission,
+      }}
+    >
       {children}
     </SocketContext.Provider>
   );

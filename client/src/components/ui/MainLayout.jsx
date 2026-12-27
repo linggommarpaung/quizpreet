@@ -5,6 +5,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import styles from './MainLayout.module.css';
 import OnboardingSurveyModal from './OnboardingSurveyModal';
 import ConfirmExitModal from './ConfirmExitModal';
+import { useSocket } from '../../contexts/SocketContext';
 import {
     FaHouse,
     FaBookOpen,
@@ -32,6 +33,7 @@ const RouteInlineFallback = () => (
 const MainLayout = ({ children }) => {
     const navigate = useNavigate();
     const location = useLocation();
+    const { totalUnreadCount = 0 } = useSocket() || {};
     const mainScrollRef = useRef(null);
     const exitGuardRef = useRef(null);
     const [hideBottomNav, setHideBottomNav] = useState(false);
@@ -116,6 +118,7 @@ const MainLayout = ({ children }) => {
                         {NAV_ITEMS.map((item) => {
                             const IconComponent = item.icon;
                             const isActive = activeNav === item.key;
+                            const hasUnreadChat = item.key === 'forum' && totalUnreadCount > 0;
                             return (
                                 <button
                                     key={item.key}
@@ -123,10 +126,24 @@ const MainLayout = ({ children }) => {
                                     className={`${styles.qpNavItem} ${isActive ? styles.active : ''}`}
                                     onClick={() => handleNavClick(item.path)}
                                     title={item.title}
-                                    aria-label={item.title}
+                                    aria-label={
+                                        hasUnreadChat
+                                            ? `${item.title} (${totalUnreadCount} pesan belum dibaca)`
+                                            : item.title
+                                    }
                                     aria-current={isActive ? 'page' : undefined}
                                 >
-                                    <IconComponent className={styles.navIcon} aria-hidden="true" />
+                                    <span className={styles.navIconWrap}>
+                                        <IconComponent
+                                            className={`${styles.navIcon} ${hasUnreadChat ? styles.loveVibrate : ''}`}
+                                            aria-hidden="true"
+                                        />
+                                        {hasUnreadChat && (
+                                            <span className={styles.navUnreadBadge} aria-hidden="true">
+                                                {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
+                                            </span>
+                                        )}
+                                    </span>
                                     <span className={styles.navLabel}>{item.label}</span>
                                 </button>
                             );

@@ -6,10 +6,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { FaArrowLeft, FaPlus, FaPenToSquare, FaTrashCan, FaPhotoFilm } from 'react-icons/fa6';
-import { getAdminLevelLabel } from '../../constants/learningLevel';
+import {
+  ADMIN_LEVEL_OPTIONS,
+  getAdminLevelLabel,
+  normalizeAdminLevel,
+} from '../../constants/learningLevel';
 import {
   fetchBabInfo,
   fetchMateriInBab,
+  updateBab,
   updateMateri,
   deleteMateri,
   formatFirestoreError,
@@ -28,10 +33,12 @@ const MateriSubjectPage = () => {
     mapelNama: mapelId,
     id: babId,
     judul: babId,
+    tingkat: 'semua',
   });
   const [materiList, setMateriList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [savingBabLevel, setSavingBabLevel] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -58,6 +65,21 @@ const MateriSubjectPage = () => {
     loadData();
   }, [loadData]);
 
+  const handleBabTingkatChange = async (nextTingkat) => {
+    const normalized = normalizeAdminLevel(nextTingkat);
+    setSavingBabLevel(true);
+    try {
+      const updated = await updateBab(mapelId, babId, { tingkat: normalized });
+      setBabInfo((prev) => ({ ...prev, tingkat: updated.tingkat }));
+      toast.success(`Kategori bab diubah ke ${getAdminLevelLabel(updated.tingkat)}.`);
+    } catch (error) {
+      console.error('Gagal memperbarui kategori bab:', error);
+      toast.error(formatFirestoreError(error, 'Gagal memperbarui kategori bab.'));
+    } finally {
+      setSavingBabLevel(false);
+    }
+  };
+
   const handleToggleStatus = async (item) => {
     const nextStatus = item.status === 'Aktif' ? 'Draft' : 'Aktif';
     try {
@@ -66,7 +88,6 @@ const MateriSubjectPage = () => {
         konten: item.konten || '',
         status: nextStatus,
         index: item.index ?? 0,
-        tingkat: item.tingkat,
       });
       setMateriList((prev) =>
         prev.map((m) => (m.id === item.id ? { ...m, status: nextStatus } : m))
@@ -110,12 +131,31 @@ const MateriSubjectPage = () => {
       <div className={styles.headerRow}>
         <div>
           <span className={styles.babMetaLine}>
-            {mapelId} · {babId}
+            {mapelId} · {babId} · {getAdminLevelLabel(babInfo.tingkat)}
           </span>
           <h1 className={styles.title}>{babInfo.judul}</h1>
           <p className={styles.subtitle}>
             Path Firestore: materi/{mapelId}/{babId} · Diurutkan berdasarkan index
           </p>
+          <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label htmlFor="bab-level-select" className={styles.label} style={{ margin: 0 }}>
+              Kategori Bab:
+            </label>
+            <select
+              id="bab-level-select"
+              className={styles.select}
+              style={{ width: 'auto', minWidth: 210, padding: '6px 12px' }}
+              value={normalizeAdminLevel(babInfo.tingkat)}
+              onChange={(e) => handleBabTingkatChange(e.target.value)}
+              disabled={savingBabLevel || loading}
+            >
+              {ADMIN_LEVEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className={styles.headerActionsStack}>
           <button
@@ -123,7 +163,11 @@ const MateriSubjectPage = () => {
             className={styles.primaryBtn}
             onClick={() =>
               navigate(`${basePath}/baru`, {
-                state: { suggestedIndex: materiList.length + 1, babJudul: babInfo.judul },
+                state: {
+                  suggestedIndex: materiList.length + 1,
+                  babJudul: babInfo.judul,
+                  babTingkat: babInfo.tingkat,
+                },
               })
             }
           >
@@ -172,12 +216,11 @@ const MateriSubjectPage = () => {
                       <div className={styles.primaryCell}>
                         <span className={styles.cellMain}>{item.judul}</span>
                         <span className={styles.contentPreview}>{item.konten}</span>
-                        <span className={styles.pathMeta}>
-                          {getAdminLevelLabel(item.tingkat)}
-                          {Array.isArray(item.latihanSoal) && item.latihanSoal.length > 0
-                            ? ` · ${item.latihanSoal.length} soal latihan`
-                            : ''}
-                        </span>
+                        {Array.isArray(item.latihanSoal) && item.latihanSoal.length > 0 && (
+                          <span className={styles.pathMeta}>
+                            {item.latihanSoal.length} soal latihan
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td>

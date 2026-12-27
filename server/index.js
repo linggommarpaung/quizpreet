@@ -64,6 +64,43 @@ io.on('connection', (socket) => {
         }
     });
 
+    // Event indikator sedang mengetik khusus obrolan pribadi (tanpa menulis ke Firestore)
+    socket.on('typing_start', (payload) => {
+        const senderUid = typeof payload?.senderUid === 'string' ? payload.senderUid.trim() : '';
+        const recipientUid = typeof payload?.recipientUid === 'string' ? payload.recipientUid.trim() : '';
+        if (
+            !senderUid ||
+            !recipientUid ||
+            senderUid === recipientUid ||
+            senderUid.length > 128 ||
+            recipientUid.length > 128
+        ) {
+            return;
+        }
+        const targetSocketId = onlineUsers[recipientUid];
+        if (targetSocketId) {
+            io.to(targetSocketId).emit('private_typing', { senderUid, isTyping: true });
+        }
+    });
+
+    socket.on('typing_stop', (payload) => {
+        const senderUid = typeof payload?.senderUid === 'string' ? payload.senderUid.trim() : '';
+        const recipientUid = typeof payload?.recipientUid === 'string' ? payload.recipientUid.trim() : '';
+        if (
+            !senderUid ||
+            !recipientUid ||
+            senderUid === recipientUid ||
+            senderUid.length > 128 ||
+            recipientUid.length > 128
+        ) {
+            return;
+        }
+        const targetSocketId = onlineUsers[recipientUid];
+        if (targetSocketId) {
+            io.to(targetSocketId).emit('private_typing', { senderUid, isTyping: false });
+        }
+    });
+
     // EVENT 1: Pembuatan Room Baru oleh Host
     socket.on('create_room', ({ uid, name, photoURL, subject }) => {
         const roomId = generateRoomId();

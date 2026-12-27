@@ -58,6 +58,7 @@ export const fetchAllMapelBab = async () => {
         id: bab.id,
         nomor: Number(bab.nomor) || 1,
         judul: bab.judul || bab.id,
+        tingkat: normalizeAdminLevel(bab.tingkat),
         createdAt: bab.createdAt || null,
       });
     });
@@ -83,6 +84,7 @@ export const fetchBabInfo = async (mapelId, babId) => {
       id: babId,
       nomor: Number(String(babId).replace(/[^\d]/g, '')) || 1,
       judul: babId,
+      tingkat: 'semua',
     };
   }
   const data = mapelSnap.data() || {};
@@ -94,11 +96,12 @@ export const fetchBabInfo = async (mapelId, babId) => {
     id: babId,
     nomor: Number(found?.nomor) || Number(String(babId).replace(/[^\d]/g, '')) || 1,
     judul: found?.judul || babId,
+    tingkat: normalizeAdminLevel(found?.tingkat),
   };
 };
 
 // Buat bab baru di dokumen `materi/{mapelId}` -> babList
-export const createBab = async ({ mapelId, judul, nomor }) => {
+export const createBab = async ({ mapelId, judul, nomor, tingkat = 'semua' }) => {
   const cleanMapelId = mapelId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   const cleanJudul = judul.trim();
   if (!cleanMapelId) throw new Error('Kode mapel tidak valid.');
@@ -124,6 +127,7 @@ export const createBab = async ({ mapelId, judul, nomor }) => {
     id: babId,
     nomor: nextNomor,
     judul: cleanJudul,
+    tingkat: normalizeAdminLevel(tingkat),
     createdAt: new Date().toISOString(),
   };
 
@@ -144,6 +148,46 @@ export const createBab = async ({ mapelId, judul, nomor }) => {
     mapelId: cleanMapelId,
     mapelNama: existingData.nama || getMapelLabel(cleanMapelId),
     ...newBab,
+  };
+};
+
+// Perbarui metadata bab (judul / kategori tingkat jalur belajar) di `materi/{mapelId}.babList`
+export const updateBab = async (mapelId, babId, { judul, tingkat }) => {
+  const mapelRef = doc(db, 'materi', mapelId);
+  const mapelSnap = await getDoc(mapelRef);
+  if (!mapelSnap.exists()) {
+    throw new Error(`Dokumen mapel ${mapelId} tidak ditemukan.`);
+  }
+  const data = mapelSnap.data() || {};
+  const existingList = Array.isArray(data.babList) ? data.babList : [];
+  let updatedItem = null;
+
+  const nextList = existingList.map((bab) => {
+    if (bab?.id !== babId) return bab;
+    const nextJudul = judul !== undefined && String(judul).trim() ? String(judul).trim() : bab.judul;
+    const nextTingkat =
+      tingkat !== undefined ? normalizeAdminLevel(tingkat) : normalizeAdminLevel(bab.tingkat);
+    updatedItem = {
+      ...bab,
+      judul: nextJudul,
+      tingkat: nextTingkat,
+    };
+    return updatedItem;
+  });
+
+  if (!updatedItem) {
+    throw new Error(`Bab "${babId}" tidak ditemukan pada mapel ${mapelId}.`);
+  }
+
+  await updateDoc(mapelRef, {
+    babList: nextList,
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    mapelId,
+    mapelNama: data.nama || getMapelLabel(mapelId),
+    ...updatedItem,
   };
 };
 
@@ -208,12 +252,10 @@ export const fetchMateriInBab = async (mapelId, babId) => {
   }
 };
 
-// Ambil seluruh materi aktif (tayang) untuk sisi user dalam satu bab (opsional filter jalur belajar)
-export const fetchActiveMateriInBab = async (mapelId, babId, level = null) => {
+// Ambil seluruh materi aktif (tayang) untuk sisi user dalam satu bab (pengelompokan kategori mengikuti bab)
+export const fetchActiveMateriInBab = async (mapelId, babId) => {
   const allItems = await fetchMateriInBab(mapelId, babId);
-  return allItems.filter(
-    (item) => isMateriActive(item) && (!level || matchesLearningLevel(item.tingkat, level))
-  );
+  return allItems.filter((item) => isMateriActive(item));
 };
 
 // Ringkasan statistik materi real-time untuk kartu & grafik Admin Dashboard
@@ -228,7 +270,9 @@ export const fetchMateriSummaryStats = async (level = null) => {
     mapelDocs.map(async ({ id: mapelId, data }) => {
       const mapelNama = data.nama || getMapelLabel(mapelId);
       const babList = Array.isArray(data.babList)
-        ? data.babList.filter((b) => b && b.id)
+        ? data.babList.filter(
+            (b) => b && b.id && (!level || matchesLearningLevel(b.tingkat, level))
+          )
         : [];
 
       const babCounts = await Promise.all(
@@ -240,9 +284,7 @@ export const fetchMateriSummaryStats = async (level = null) => {
             mSnap.forEach((mDoc) => {
               const mData = mDoc.data();
               if (isMateriActive(mData)) {
-                if (!level || matchesLearningLevel(mData?.tingkat, level)) {
-                  aktif += 1;
-                }
+                aktif += 1;
               } else {
                 draft += 1;
               }
@@ -332,19 +374,22 @@ export const fetchBabListWithMateriCount = async (mapelId, level = null) => {
 
   const data = mapelSnap.data() || {};
   const babList = Array.isArray(data.babList)
-    ? data.babList.filter((b) => b && b.id)
+    ? data.babList.filter(
+        (b) => b && b.id && (!level || matchesLearningLevel(b.tingkat, level))
+      )
     : [];
 
   const enriched = await Promise.all(
     babList.map(async (bab) => {
       try {
-        const items = await fetchActiveMateriInBab(mapelId, bab.id, level);
+        const items = await fetchActiveMateriInBab(mapelId, bab.id);
         return {
           mapelId,
           mapelNama: data.nama || getMapelLabel(mapelId),
           id: bab.id,
           nomor: Number(bab.nomor) || Number(String(bab.id).replace(/[^\d]/g, '')) || 1,
           judul: bab.judul || bab.id,
+          tingkat: normalizeAdminLevel(bab.tingkat),
           materiCount: items.length,
         };
       } catch {
@@ -354,6 +399,7 @@ export const fetchBabListWithMateriCount = async (mapelId, level = null) => {
           id: bab.id,
           nomor: Number(bab.nomor) || Number(String(bab.id).replace(/[^\d]/g, '')) || 1,
           judul: bab.judul || bab.id,
+          tingkat: normalizeAdminLevel(bab.tingkat),
           materiCount: 0,
         };
       }
@@ -409,9 +455,11 @@ export const createMateri = async (
     konten: konten.trim(),
     status: status || 'Aktif',
     index: Math.max(0, Math.floor(Number(index) || 0)),
-    tingkat: normalizeAdminLevel(tingkat),
     latihanSoal: normalizeLatihanSoal(latihanSoal),
   };
+  if (tingkat !== undefined) {
+    payload.tingkat = normalizeAdminLevel(tingkat);
+  }
   const createdRef = await addDoc(colRef, payload);
   return { id: createdRef.id, ...payload };
 };

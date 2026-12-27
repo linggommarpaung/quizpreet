@@ -7,6 +7,10 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { FaPlus, FaArrowRight, FaTrashCan } from 'react-icons/fa6';
 import {
+  ADMIN_LEVEL_OPTIONS,
+  getAdminLevelLabel,
+} from '../../constants/learningLevel';
+import {
   DEFAULT_MAPEL_LIST,
   fetchAllMapelBab,
   createBab,
@@ -29,6 +33,7 @@ const MateriListPage = () => {
   const [formCustomMapel, setFormCustomMapel] = useState('');
   const [formNomor, setFormNomor] = useState('1');
   const [formJudul, setFormJudul] = useState('');
+  const [formTingkat, setFormTingkat] = useState('semua');
   const [saving, setSaving] = useState(false);
 
   // State modal konfirmasi hapus bab
@@ -77,6 +82,7 @@ const MateriListPage = () => {
     setFormMapel(defaultMapel);
     setFormCustomMapel('');
     setFormJudul('');
+    setFormTingkat('semua');
     setFormNomor(suggestNextNomor(defaultMapel));
     setShowCreateModal(true);
   };
@@ -108,6 +114,7 @@ const MateriListPage = () => {
         mapelId: targetMapelId,
         judul: formJudul,
         nomor: formNomor,
+        tingkat: formTingkat,
       });
       setBabItems((prev) =>
         [...prev, created].sort((a, b) =>
@@ -225,7 +232,7 @@ const MateriListPage = () => {
                 onClick={() => openBabDetail(bab.mapelId, bab.id)}
               >
                 <span className={styles.babMetaLine}>
-                  {bab.mapelId} · {bab.id}
+                  {bab.mapelId} · {bab.id} · {getAdminLevelLabel(bab.tingkat)}
                 </span>
                 <span className={styles.babTitle}>{bab.judul}</span>
               </button>
@@ -334,6 +341,25 @@ const MateriListPage = () => {
                 disabled={saving}
                 required
               />
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="bab-tingkat" className={styles.label}>
+                Kategori Jalur Belajar
+              </label>
+              <select
+                id="bab-tingkat"
+                className={styles.select}
+                value={formTingkat}
+                onChange={(e) => setFormTingkat(e.target.value)}
+                disabled={saving}
+              >
+                {ADMIN_LEVEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className={styles.pathMeta}>

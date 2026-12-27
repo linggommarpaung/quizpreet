@@ -6,10 +6,15 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { FaArrowLeft, FaPlus, FaPenToSquare, FaTrashCan, FaPhotoFilm } from 'react-icons/fa6';
-import { getAdminLevelLabel } from '../../constants/learningLevel';
+import {
+  ADMIN_LEVEL_OPTIONS,
+  getAdminLevelLabel,
+  normalizeAdminLevel,
+} from '../../constants/learningLevel';
 import {
   fetchPaketInfo,
   fetchQuizSetsInPaket,
+  updatePaket,
   updateQuizSet,
   deleteQuizSet,
   formatPaketLabel,
@@ -31,10 +36,12 @@ const QuizPackagePage = () => {
     id: paketId,
     nomor: Number(String(paketId).replace(/[^\d]/g, '')) || 1,
     judul: paketId,
+    tingkat: 'semua',
   });
   const [quizList, setQuizList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [savingPaketLevel, setSavingPaketLevel] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -63,6 +70,21 @@ const QuizPackagePage = () => {
     loadData();
   }, [loadData]);
 
+  const handlePaketTingkatChange = async (nextTingkat) => {
+    const normalized = normalizeAdminLevel(nextTingkat);
+    setSavingPaketLevel(true);
+    try {
+      const updated = await updatePaket(mapelId, paketId, { tingkat: normalized });
+      setPaketInfo((prev) => ({ ...prev, tingkat: updated.tingkat }));
+      toast.success(`Kategori paket diubah ke ${getAdminLevelLabel(updated.tingkat)}.`);
+    } catch (error) {
+      console.error('Gagal memperbarui kategori paket:', error);
+      toast.error(formatQuizFirestoreError(error, 'Gagal memperbarui kategori paket quiz.'));
+    } finally {
+      setSavingPaketLevel(false);
+    }
+  };
+
   const handleToggleStatus = async (item) => {
     const nextStatus = item.status === 'Aktif' ? 'Draft' : 'Aktif';
     try {
@@ -70,7 +92,6 @@ const QuizPackagePage = () => {
         judul: item.judul || '',
         status: nextStatus,
         index: item.index ?? 0,
-        tingkat: item.tingkat,
       });
       setQuizList((prev) =>
         prev.map((q) => (q.id === item.id ? { ...q, status: nextStatus } : q))
@@ -116,12 +137,31 @@ const QuizPackagePage = () => {
       <div className={styles.headerRow}>
         <div>
           <span className={styles.babMetaLine}>
-            {mapelId} · {paketCode} · {paketLabel}
+            {mapelId} · {paketCode} · {paketLabel} · {getAdminLevelLabel(paketInfo.tingkat)}
           </span>
           <h1 className={styles.title}>{paketInfo.judul}</h1>
           <p className={styles.subtitle}>
             Path Firestore: quiz/{mapelId}/{paketId} · Diurutkan berdasarkan index
           </p>
+          <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label htmlFor="paket-level-select" className={styles.label} style={{ margin: 0 }}>
+              Kategori Paket:
+            </label>
+            <select
+              id="paket-level-select"
+              className={styles.select}
+              style={{ width: 'auto', minWidth: 210, padding: '6px 12px' }}
+              value={normalizeAdminLevel(paketInfo.tingkat)}
+              onChange={(e) => handlePaketTingkatChange(e.target.value)}
+              disabled={savingPaketLevel || loading}
+            >
+              {ADMIN_LEVEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className={styles.headerActionsStack}>
           <button
@@ -129,7 +169,11 @@ const QuizPackagePage = () => {
             className={styles.primaryBtn}
             onClick={() =>
               navigate(`${basePath}/baru`, {
-                state: { suggestedIndex: quizList.length + 1, paketJudul: paketInfo.judul },
+                state: {
+                  suggestedIndex: quizList.length + 1,
+                  paketJudul: paketInfo.judul,
+                  paketTingkat: paketInfo.tingkat,
+                },
               })
             }
           >
@@ -180,9 +224,7 @@ const QuizPackagePage = () => {
                       <td>
                         <div className={styles.primaryCell}>
                           <span className={styles.cellMain}>{item.judul}</span>
-                          <span className={styles.pathMeta}>
-                            {getAdminLevelLabel(item.tingkat)} · ID: {item.id}
-                          </span>
+                          <span className={styles.pathMeta}>ID: {item.id}</span>
                         </div>
                       </td>
                       <td className={styles.numericCell}>{totalSoal} soal</td>

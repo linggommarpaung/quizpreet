@@ -8,17 +8,26 @@ import {
   collection,
   collectionGroup,
   doc,
+  increment,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
 
 export const CHAT_MAX_LENGTH = 1000;
+export const CHAT_PREVIEW_MAX_LENGTH = 120;
 export const CHAT_COOLDOWN_MS = 900;
 const GLOBAL_CHAT_DISPLAY_LIMIT = 250;
+
+export const buildMessagePreview = (text, maxLength = CHAT_PREVIEW_MAX_LENGTH) => {
+  const singleLine = String(text || '').replace(/\s+/g, ' ').trim();
+  if (singleLine.length <= maxLength) return singleLine;
+  return `${singleLine.slice(0, Math.max(1, maxLength - 3)).trimEnd()}...`;
+};
 
 export const buildPrivatePairId = (uid1, uid2) =>
   [String(uid1 || '').trim(), String(uid2 || '').trim()].sort().join('_');
@@ -177,7 +186,7 @@ export const subscribePrivateMessages = (currentUid, otherUid, onMessages, onErr
   );
 };
 
-export const sendPrivateMessage = async (currentUid, recipientUid, rawText) => {
+export const sendPrivateMessage = async (currentUid, recipientUid, rawText, senderName = '') => {
   if (!currentUid) {
     throw new Error('Kamu harus login terlebih dahulu untuk mengirim pesan.');
   }
@@ -187,6 +196,8 @@ export const sendPrivateMessage = async (currentUid, recipientUid, rawText) => {
   const pesan = normalizeMessageText(rawText);
   const pairId = buildPrivatePairId(currentUid, recipientUid);
   const participants = [currentUid, recipientUid].sort();
+  const preview = buildMessagePreview(pesan);
+  const safeSenderName = String(senderName || '').trim().slice(0, 80);
 
   const msgsRef = collection(db, 'privatChat', 'dichat', pairId);
   await addDoc(msgsRef, {
@@ -197,6 +208,76 @@ export const sendPrivateMessage = async (currentUid, recipientUid, rawText) => {
     participants,
     status: 'sent',
   });
+
+  // Perbarui ringkasan inbox kedua pengguna (best-effort agar tetap kompatibel walau rules belum diperbarui)
+  const senderInboxRef = doc(db, 'users', currentUid, 'chatInbox', recipientUid);
+  const recipientInboxRef = doc(db, 'users', recipientUid, 'chatInbox', currentUid);
+
+  Promise.all([
+    setDoc(
+      senderInboxRef,
+      {
+        peerUid: recipientUid,
+        lastMessage: preview,
+        lastSenderUid: currentUid,
+        lastSenderName: safeSenderName,
+        lastMessageAt: serverTimestamp(),
+        unreadCount: 0,
+      },
+      { merge: true }
+    ),
+    setDoc(
+      recipientInboxRef,
+      {
+        peerUid: currentUid,
+        lastMessage: preview,
+        lastSenderUid: currentUid,
+        lastSenderName: safeSenderName,
+        lastMessageAt: serverTimestamp(),
+        unreadCount: increment(1),
+      },
+      { merge: true }
+    ),
+  ]).catch(() => {});
+};
+
+export const subscribeChatInbox = (currentUid, onInbox, onError) => {
+  if (!currentUid) {
+    onInbox({});
+    return () => {};
+  }
+
+  const inboxRef = collection(db, 'users', currentUid, 'chatInbox');
+  return onSnapshot(
+    inboxRef,
+    (snap) => {
+      const map = {};
+      snap.docs.forEach((d) => {
+        const data = d.data() || {};
+        const peerUid = typeof data.peerUid === 'string' && data.peerUid ? data.peerUid : d.id;
+        const rawUnread = Number(data.unreadCount);
+        map[peerUid] = {
+          peerUid,
+          lastMessage: typeof data.lastMessage === 'string' ? data.lastMessage : '',
+          lastSenderUid: typeof data.lastSenderUid === 'string' ? data.lastSenderUid : '',
+          lastSenderName: typeof data.lastSenderName === 'string' ? data.lastSenderName : '',
+          lastMessageAtMs: getChatTimeMillis(data.lastMessageAt),
+          unreadCount:
+            Number.isFinite(rawUnread) && rawUnread > 0 ? Math.floor(rawUnread) : 0,
+        };
+      });
+      onInbox(map);
+    },
+    (err) => {
+      if (onError) onError(err);
+    }
+  );
+};
+
+export const markPrivateInboxRead = async (currentUid, peerUid) => {
+  if (!currentUid || !peerUid || currentUid === peerUid) return;
+  const inboxRef = doc(db, 'users', currentUid, 'chatInbox', peerUid);
+  await setDoc(inboxRef, { unreadCount: 0 }, { merge: true });
 };
 
 export const markPrivateMessagesRead = async (currentUid, otherUid, messages) => {

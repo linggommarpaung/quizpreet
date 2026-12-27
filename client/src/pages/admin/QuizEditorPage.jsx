@@ -8,7 +8,7 @@ import toast from 'react-hot-toast';
 import { FaArrowLeft, FaCloudArrowUp, FaPhotoFilm } from 'react-icons/fa6';
 import LatihanEditorTab from '../../components/admin/LatihanEditorTab';
 import {
-  ADMIN_LEVEL_OPTIONS,
+  getAdminLevelLabel,
   normalizeAdminLevel,
 } from '../../constants/learningLevel';
 import {
@@ -42,10 +42,10 @@ const QuizEditorPage = () => {
     id: paketId,
     nomor: Number(String(paketId).replace(/[^\d]/g, '')) || 1,
     judul: location.state?.paketJudul || paketId,
+    tingkat: normalizeAdminLevel(location.state?.paketTingkat),
   });
   const [judul, setJudul] = useState('');
   const [status, setStatus] = useState('Aktif');
-  const [tingkat, setTingkat] = useState('semua');
   const [index, setIndex] = useState(location.state?.suggestedIndex ?? 1);
   const [soalList, setSoalList] = useState([]);
   const [mediaList, setMediaList] = useState([]);
@@ -78,7 +78,6 @@ const QuizEditorPage = () => {
           } else {
             setJudul(existing.judul || '');
             setStatus(existing.status || 'Aktif');
-            setTingkat(normalizeAdminLevel(existing.tingkat));
             setIndex(existing.index ?? 1);
             setSoalList(Array.isArray(existing.soal) ? existing.soal : []);
           }
@@ -145,7 +144,6 @@ const QuizEditorPage = () => {
           judul,
           status,
           index,
-          tingkat,
           soal: soalList,
         });
         toast.success('Kuis berhasil diperbarui di Firestore.');
@@ -154,7 +152,6 @@ const QuizEditorPage = () => {
           judul,
           status,
           index,
-          tingkat,
           soal: soalList,
         });
         toast.success('Kuis baru berhasil disimpan ke Firestore.');
@@ -181,7 +178,7 @@ const QuizEditorPage = () => {
       <div className={styles.headerRow}>
         <div>
           <span className={styles.babMetaLine}>
-            {mapelId} · {paketCode} — {paketInfo.judul}
+            {mapelId} · {paketCode} — {paketInfo.judul} · {getAdminLevelLabel(paketInfo.tingkat)}
           </span>
           <h1 className={styles.title}>{isEditMode ? 'Edit Kuis' : 'Kuis Baru'}</h1>
           <p className={styles.subtitle}>
@@ -223,25 +220,6 @@ const QuizEditorPage = () => {
           </div>
 
           <div className={styles.fieldRow}>
-            <div className={styles.field}>
-              <label htmlFor="quiz-editor-tingkat" className={styles.label}>
-                Kategori Jalur Belajar
-              </label>
-              <select
-                id="quiz-editor-tingkat"
-                className={styles.select}
-                value={tingkat}
-                onChange={(e) => setTingkat(e.target.value)}
-                disabled={saving}
-              >
-                {ADMIN_LEVEL_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <div className={styles.field}>
               <label htmlFor="quiz-editor-status" className={styles.label}>
                 Status

@@ -7,6 +7,10 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { FaPlus, FaArrowRight, FaTrashCan, FaPhotoFilm } from 'react-icons/fa6';
 import {
+  ADMIN_LEVEL_OPTIONS,
+  getAdminLevelLabel,
+} from '../../constants/learningLevel';
+import {
   DEFAULT_MAPEL_LIST,
   fetchAllMapelPaket,
   createPaket,
@@ -31,6 +35,7 @@ const QuizListPage = () => {
   const [formCustomMapel, setFormCustomMapel] = useState('');
   const [formNomor, setFormNomor] = useState('1');
   const [formJudul, setFormJudul] = useState('');
+  const [formTingkat, setFormTingkat] = useState('semua');
   const [saving, setSaving] = useState(false);
 
   // State modal konfirmasi hapus paket
@@ -81,6 +86,7 @@ const QuizListPage = () => {
     setFormCustomMapel('');
     setFormNomor(nextNomor);
     setFormJudul(`Paket ${nextNomor}`);
+    setFormTingkat('semua');
     setShowCreateModal(true);
   };
 
@@ -114,6 +120,7 @@ const QuizListPage = () => {
         mapelId: targetMapelId,
         judul: formJudul,
         nomor: formNomor,
+        tingkat: formTingkat,
       });
       setPaketItems((prev) =>
         [...prev, created].sort((a, b) =>
@@ -236,7 +243,7 @@ const QuizListPage = () => {
                 onClick={() => openPaketDetail(paket.mapelId, paket.id)}
               >
                 <span className={styles.babMetaLine}>
-                  {paket.mapelId} · {formatPaketShortCode(paket)} · {formatPaketLabel(paket)}
+                  {paket.mapelId} · {formatPaketShortCode(paket)} · {formatPaketLabel(paket)} · {getAdminLevelLabel(paket.tingkat)}
                 </span>
                 <span className={styles.babTitle}>{paket.judul}</span>
               </button>
@@ -356,6 +363,25 @@ const QuizListPage = () => {
                 disabled={saving}
                 required
               />
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="paket-tingkat" className={styles.label}>
+                Kategori Jalur Belajar
+              </label>
+              <select
+                id="paket-tingkat"
+                className={styles.select}
+                value={formTingkat}
+                onChange={(e) => setFormTingkat(e.target.value)}
+                disabled={saving}
+              >
+                {ADMIN_LEVEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className={styles.pathMeta}>

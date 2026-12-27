@@ -202,9 +202,64 @@
     outline-offset: -2px;
 }
 
+.navIconWrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
 .navIcon {
     font-size: 1.08rem;
     transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.loveVibrate {
+    color: #ef4444;
+    transform-origin: center;
+    animation: loveVibrate 1.5s ease-in-out infinite;
+}
+
+@keyframes loveVibrate {
+    0%, 62%, 100% {
+        transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    }
+    66% {
+        transform: translate3d(-1.5px, 0, 0) rotate(-10deg) scale(1.1);
+    }
+    70% {
+        transform: translate3d(1.5px, 0, 0) rotate(10deg) scale(1.12);
+    }
+    74% {
+        transform: translate3d(-1.5px, 0, 0) rotate(-8deg) scale(1.1);
+    }
+    78% {
+        transform: translate3d(1.5px, 0, 0) rotate(8deg) scale(1.06);
+    }
+    82% {
+        transform: translate3d(0, 0, 0) rotate(0deg) scale(1.02);
+    }
+}
+
+.navUnreadBadge {
+    position: absolute;
+    top: -6px;
+    right: -10px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background-color: #ef4444;
+    color: #ffffff;
+    font-size: 0.58rem;
+    font-weight: 800;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid var(--card-bg);
+    box-shadow: 0 2px 6px rgba(239, 68, 68, 0.35);
+    pointer-events: none;
 }
 
 .navLabel {
@@ -217,6 +272,7 @@
 
 .qpNavItem.active { color: var(--primary-deep); }
 .qpNavItem.active .navIcon { transform: translateY(-1px) scale(1.06); }
+.qpNavItem.active .loveVibrate { color: #ef4444; }
 
 @media (min-width: 768px) {
     .qpNavItem:hover:not(.active) { color: var(--primary-color); }
@@ -243,7 +299,8 @@
     .routeFallbackDot,
     .glassActivePill,
     .qpNavItem,
-    .navIcon {
+    .navIcon,
+    .loveVibrate {
         transition: none !important;
         animation: none !important;
     }

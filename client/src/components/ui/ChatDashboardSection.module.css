@@ -433,10 +433,70 @@
   text-overflow: ellipsis;
 }
 
+.contactLastMsg {
+  display: block;
+  max-width: 100%;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  color: var(--text-color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.contactLastMsgUnread {
+  color: var(--text-color);
+  font-weight: 700;
+}
+
 .contactRight {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
+}
+
+.contactMetaCol {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+}
+
+.contactTime {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-color-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.contactTimeUnread {
+  color: var(--primary-color);
+  font-weight: 800;
+}
+
+.enableNotifBanner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: calc(100% - 28px);
+  max-width: 692px;
+  margin: 0 auto 6px;
+  padding: 7px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(29, 144, 245, 0.25);
+  background-color: var(--primary-soft-bg);
+  color: var(--primary-deep);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.enableNotifBanner:hover {
+  opacity: 0.9;
 }
 
 .unreadBadge {
@@ -919,3 +979,73 @@
   color: var(--primary-color);
   white-space: nowrap;
 }
+
+/* ==================== TYPING INDICATOR (PRIVAT CHAT ONLY) ==================== */
+.contactTypingText {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  font-style: italic;
+}
+
+.headerTypingText {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--primary-color);
+}
+
+.typingDotsInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.typingBubble {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 14px;
+  border-radius: 16px 16px 16px 4px;
+  background-color: var(--card-bg-color);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  margin-top: 2px;
+}
+
+.typingDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--primary-color);
+  display: inline-block;
+  animation: typingBounce 1.2s infinite ease-in-out;
+}
+
+.typingDot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typingDot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes typingBounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+

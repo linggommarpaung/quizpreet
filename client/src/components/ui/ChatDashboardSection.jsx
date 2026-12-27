@@ -6,7 +6,6 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   collection,
-  getDocs,
   onSnapshot,
 } from 'firebase/firestore';
 import { toast } from 'react-hot-toast';
@@ -43,6 +42,7 @@ import {
   subscribePrivateMessages,
   sendPrivateMessage,
   markPrivateMessagesRead,
+  markPrivateInboxRead,
 } from '../../services/chatService';
 import { isUserPresenceOnline } from '../../utils/presence';
 import UserQuickCardModal, { ConfirmUnfollowModal } from './UserQuickCardModal';
@@ -53,6 +53,28 @@ const formatChatTime = (ts) => {
   const date = typeof ts === 'number' ? new Date(ts) : new Date(ts);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatInboxTimestamp = (ms) => {
+  if (!ms || !Number.isFinite(ms)) return '';
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const isSameDay =
+    date.getDate() === now.getDate() &&
+    date.getMonth() === now.getMonth() &&
+    date.getFullYear() === now.getFullYear();
+  if (isSameDay) {
+    return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    date.getDate() === yesterday.getDate() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getFullYear() === yesterday.getFullYear();
+  if (isYesterday) return 'Kemarin';
+  return date.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit' });
 };
 
 const ChatDashboardSection = ({
@@ -72,7 +94,16 @@ const ChatDashboardSection = ({
   onActiveRoomChange,
 }) => {
   const navigate = useNavigate();
-  const { unreadPerUser } = useSocket();
+  const {
+    unreadPerUser = {},
+    inboxByUser = {},
+    typingByUser = {},
+    emitTypingStart,
+    emitTypingStop,
+    setActiveChatRoomUid,
+    notificationPermission,
+    requestNotificationPermission,
+  } = useSocket() || {};
 
   // Tab default: 'teman' (personal chat mutual follow), tab sebelahnya: 'global'
   const [chatSubTab, setChatSubTab] = useState('teman');
@@ -80,6 +111,7 @@ const ChatDashboardSection = ({
   const [allUsers, setAllUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [followBusyId, setFollowBusyId] = useState(null);
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
 
   // State real-time dari subkoleksi Firestore users/{uid}/followers & following
   const [followersList, setFollowersList] = useState([]);
@@ -100,44 +132,64 @@ const ChatDashboardSection = ({
   const [inputPersonalChat, setInputPersonalChat] = useState('');
   const personalChatEndRef = useRef(null);
   const lastPersonalSentAtRef = useRef(0);
+  const typingStopTimerRef = useRef(null);
+  const lastTypingEmitAtRef = useRef(0);
 
   // Modal preview foto profil, kartu detail ringkas & konfirmasi unfollow mutual
   const [previewPhotoUser, setPreviewPhotoUser] = useState(null);
   const [quickCardUser, setQuickCardUser] = useState(null);
   const [confirmUnfollowState, setConfirmUnfollowState] = useState(null);
 
-  // Beritahu halaman induk saat masuk/keluar ruang obrolan personal (untuk sembunyikan dock bawah)
+  // Sembunyikan navigasi bawah saat berada di tab Global atau di dalam ruang chat pribadi
   useEffect(() => {
     if (onActiveRoomChange) {
-      onActiveRoomChange(Boolean(activePersonalRoom));
+      onActiveRoomChange(Boolean(activePersonalRoom) || chatSubTab === 'global');
     }
-  }, [activePersonalRoom, onActiveRoomChange]);
+  }, [activePersonalRoom, chatSubTab, onActiveRoomChange]);
 
-  // Ambil daftar pengguna dari Firestore (kecualikan diri sendiri)
+  // Bersihkan timer & status mengetik saat keluar dari room chat pribadi
   useEffect(() => {
-    let active = true;
-    const fetchUsers = async () => {
-      setLoadingUsers(true);
-      try {
-        const snap = await getDocs(collection(db, 'users'));
-        if (!active) return;
+    const roomId = activePersonalRoom?.id;
+    return () => {
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      if (roomId) {
+        emitTypingStop?.(roomId);
+      }
+    };
+  }, [activePersonalRoom?.id, emitTypingStop]);
+
+  // Sinkronisasi real-time daftar pengguna & status online/offline tanpa reload halaman
+  useEffect(() => {
+    setLoadingUsers(true);
+    const unsubscribe = onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
         const usersList = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
           .filter((u) => u.id !== currentUser?.uid);
         setAllUsers(usersList);
-      } catch (err) {
+        setLoadingUsers(false);
+      },
+      (err) => {
         console.error('Gagal memuat daftar pengguna:', err);
-        if (active) toast.error('Gagal memuat daftar pengguna.');
-      } finally {
-        if (active) setLoadingUsers(false);
+        toast.error('Gagal memuat daftar pengguna.');
+        setLoadingUsers(false);
       }
-    };
+    );
 
-    fetchUsers();
-    return () => {
-      active = false;
-    };
+    return () => unsubscribe();
   }, [currentUser?.uid]);
+
+  // Perbarui evaluasi lastSeen secara berkala agar status stale otomatis berubah ke Offline
+  useEffect(() => {
+    const timerId = window.setInterval(() => {
+      setPresenceNow(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timerId);
+  }, []);
 
   // Sinkronisasi real-time subkoleksi followers & following milik pengguna saat ini
   useEffect(() => {
@@ -240,6 +292,21 @@ const ChatDashboardSection = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showNotifModal]);
 
+  // Beri tahu SocketContext room chat mana yang sedang dilihat agar tidak bunyi dobel
+  useEffect(() => {
+    setActiveChatRoomUid?.(activePersonalRoom?.id || null);
+    return () => setActiveChatRoomUid?.(null);
+  }, [activePersonalRoom?.id, setActiveChatRoomUid]);
+
+  // Reset unreadCount pada ringkasan inbox saat ruang obrolan sedang dibuka
+  useEffect(() => {
+    const roomId = activePersonalRoom?.id;
+    if (!currentUser?.uid || !roomId) return;
+    if ((unreadPerUser[roomId] || 0) > 0) {
+      markPrivateInboxRead(currentUser.uid, roomId).catch(() => {});
+    }
+  }, [activePersonalRoom?.id, currentUser?.uid, unreadPerUser]);
+
   // Sinkronisasi real-time pesan pribadi dari Firestore: privatChat/dichat/{pairId}/{msgId}
   useEffect(() => {
     if (!activePersonalRoom?.id || !currentUser?.uid) {
@@ -260,6 +327,7 @@ const ChatDashboardSection = ({
         setPersonalChatPermissionDenied(false);
         setLoadingPersonalChat(false);
         markPrivateMessagesRead(currentUser.uid, activePersonalRoom.id, messages).catch(() => {});
+        markPrivateInboxRead(currentUser.uid, activePersonalRoom.id).catch(() => {});
         window.setTimeout(() => {
           personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
         }, 60);
@@ -419,6 +487,12 @@ const ChatDashboardSection = ({
     const messageText = inputPersonalChat.trim();
     if (!messageText || !activePersonalRoom?.id || !currentUser?.uid || sendingPersonalChat) return;
 
+    if (typingStopTimerRef.current) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    emitTypingStop?.(activePersonalRoom.id);
+
     if (messageText.length > CHAT_MAX_LENGTH) {
       toast.error(`Pesan maksimal ${CHAT_MAX_LENGTH} karakter.`);
       return;
@@ -434,7 +508,12 @@ const ChatDashboardSection = ({
     setInputPersonalChat('');
 
     try {
-      await sendPrivateMessage(currentUser.uid, activePersonalRoom.id, messageText);
+      await sendPrivateMessage(
+        currentUser.uid,
+        activePersonalRoom.id,
+        messageText,
+        currentUser.name || currentUser.username || 'Teman'
+      );
       window.setTimeout(() => {
         personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 50);
@@ -465,10 +544,14 @@ const ChatDashboardSection = ({
 
     const sortContacts = (list) =>
       [...list].sort((a, b) => {
+        const timeA = inboxByUser[a.id]?.lastMessageAtMs || 0;
+        const timeB = inboxByUser[b.id]?.lastMessageAtMs || 0;
+        if (timeB !== timeA) return timeB - timeA;
         const unreadDiff = (unreadPerUser[b.id] || 0) - (unreadPerUser[a.id] || 0);
         if (unreadDiff !== 0) return unreadDiff;
         const onlineDiff =
-          Number(onlineUserIds.includes(b.id)) - Number(onlineUserIds.includes(a.id));
+          Number(isUserPresenceOnline(b, onlineUserIds, presenceNow)) -
+          Number(isUserPresenceOnline(a, onlineUserIds, presenceNow));
         if (onlineDiff !== 0) return onlineDiff;
         return String(a.name || a.username || '').localeCompare(
           String(b.name || b.username || '')
@@ -487,7 +570,15 @@ const ChatDashboardSection = ({
       friendUsers: sortContacts(friends),
       otherMatchingUsers: sortContacts(others),
     };
-  }, [allUsers, mutualFriendIdSet, trimmedQuery, unreadPerUser, onlineUserIds]);
+  }, [
+    allUsers,
+    mutualFriendIdSet,
+    trimmedQuery,
+    inboxByUser,
+    unreadPerUser,
+    onlineUserIds,
+    presenceNow,
+  ]);
 
   const filteredGlobalMessages = useMemo(() => {
     if (!trimmedQuery) return chatMessages;
@@ -500,7 +591,10 @@ const ChatDashboardSection = ({
 
   const renderMessageStatus = (msg) => {
     if (msg.uid !== currentUser?.uid) return null;
-    const isRecipientOnline = isUserPresenceOnline(activePersonalRoom, onlineUserIds);
+    const liveRoomUser = activePersonalRoom
+      ? usersById.get(activePersonalRoom.id) || activePersonalRoom
+      : null;
+    const isRecipientOnline = isUserPresenceOnline(liveRoomUser, onlineUserIds, presenceNow);
     if (msg.status === 'read') {
       return <FaCheckDouble className={`${styles.tickIcon} ${styles.tickRead}`} aria-hidden="true" />;
     }
@@ -516,9 +610,55 @@ const ChatDashboardSection = ({
     [mutualFriendIds, unreadPerUser]
   );
 
+  const liveActivePersonalRoom = activePersonalRoom
+    ? usersById.get(activePersonalRoom.id) || activePersonalRoom
+    : null;
+
   const isActiveRoomOnline = Boolean(
-    activePersonalRoom && isUserPresenceOnline(activePersonalRoom, onlineUserIds)
+    liveActivePersonalRoom &&
+      isUserPresenceOnline(liveActivePersonalRoom, onlineUserIds, presenceNow)
   );
+  const isActiveRoomTyping = Boolean(
+    activePersonalRoom?.id && typingByUser[activePersonalRoom.id]
+  );
+
+  // Scroll halus saat teman mulai mengetik di chat pribadi
+  useEffect(() => {
+    if (isActiveRoomTyping) {
+      personalChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [isActiveRoomTyping]);
+
+  const handlePersonalInputChange = (e) => {
+    const val = e.target.value;
+    setInputPersonalChat(val);
+
+    const peerUid = activePersonalRoom?.id;
+    if (!peerUid) return;
+
+    if (!val.trim()) {
+      if (typingStopTimerRef.current) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      emitTypingStop?.(peerUid);
+      return;
+    }
+
+    const now = Date.now();
+    if (now - lastTypingEmitAtRef.current >= 1400) {
+      lastTypingEmitAtRef.current = now;
+      emitTypingStart?.(peerUid);
+    }
+
+    if (typingStopTimerRef.current) {
+      window.clearTimeout(typingStopTimerRef.current);
+    }
+    typingStopTimerRef.current = window.setTimeout(() => {
+      emitTypingStop?.(peerUid);
+      typingStopTimerRef.current = null;
+    }, 2000);
+  };
 
   const resolveUserProfile = (uid) => {
     const found = usersById.get(uid);
@@ -532,7 +672,11 @@ const ChatDashboardSection = ({
   };
 
   const renderContactRow = (user, isMutualFriendRow) => {
-    const isOnline = isUserPresenceOnline(user, onlineUserIds);
+    const isOnline = isUserPresenceOnline(user, onlineUserIds, presenceNow);
+    const inboxEntry = inboxByUser[user.id];
+    const lastMessage = inboxEntry?.lastMessage || '';
+    const lastMessageAtMs = inboxEntry?.lastMessageAtMs || 0;
+    const isLastFromSelf = inboxEntry?.lastSenderUid === currentUser?.uid;
     const userUnreadCount = unreadPerUser[user.id] || 0;
     const isBusy = followBusyId === user.id;
     const isFollower = followerIdSet.has(user.id);
@@ -593,23 +737,56 @@ const ChatDashboardSection = ({
               {user.name || user.username || 'Siswa QuizPride'}
             </span>
           </div>
-          <span className={styles.contactSub}>
-            <UsernameDisplay text={user.username || 'pelajar'} prefix="@" maxWidth="135px" />
-            {isMutualFriendRow
-              ? ` · ${isOnline ? 'Online' : 'Offline'}`
-              : isFollower && !isFollowing
-                ? ' · Mengikuti Anda'
-                : isFollowing && !isFollower
-                  ? ' · Menunggu follback'
-                  : ''}
-          </span>
+          {isMutualFriendRow && typingByUser[user.id] ? (
+            <span className={styles.contactTypingText}>
+              Sedang mengetik
+              <span className={styles.typingDotsInline} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            </span>
+          ) : isMutualFriendRow && lastMessage ? (
+            <span
+              className={`${styles.contactLastMsg} ${
+                userUnreadCount > 0 ? styles.contactLastMsgUnread : ''
+              }`}
+              title={lastMessage}
+            >
+              {isLastFromSelf ? `Kamu: ${lastMessage}` : lastMessage}
+            </span>
+          ) : (
+            <span className={styles.contactSub}>
+              <UsernameDisplay text={user.username || 'pelajar'} prefix="@" maxWidth="135px" />
+              {isMutualFriendRow
+                ? ` · ${isOnline ? 'Online' : 'Offline'}`
+                : isFollower && !isFollowing
+                  ? ' · Mengikuti Anda'
+                  : isFollowing && !isFollower
+                    ? ' · Menunggu follback'
+                    : ''}
+            </span>
+          )}
         </div>
 
         <div className={styles.contactRight}>
           {isMutualFriendRow ? (
-            userUnreadCount > 0 ? (
-              <span className={styles.unreadBadge}>{userUnreadCount}</span>
-            ) : null
+            <div className={styles.contactMetaCol}>
+              {lastMessageAtMs > 0 && (
+                <span
+                  className={`${styles.contactTime} ${
+                    userUnreadCount > 0 ? styles.contactTimeUnread : ''
+                  }`}
+                >
+                  {formatInboxTimestamp(lastMessageAtMs)}
+                </span>
+              )}
+              {userUnreadCount > 0 && (
+                <span className={styles.unreadBadge}>
+                  {userUnreadCount > 99 ? '99+' : userUnreadCount}
+                </span>
+              )}
+            </div>
           ) : isFollower && !isFollowing ? (
             <button
               type="button"
@@ -897,12 +1074,25 @@ const ChatDashboardSection = ({
                 {activePersonalRoom.name || activePersonalRoom.username || 'Siswa'}
               </h3>
               <p className={styles.headerSub}>
-                <span
-                  className={`${styles.inlineStatusDot} ${
-                    isActiveRoomOnline ? styles.dotOnline : styles.dotOffline
-                  }`}
-                />
-                <span>{isActiveRoomOnline ? 'Online' : 'Offline'}</span>
+                {isActiveRoomTyping ? (
+                  <span className={styles.headerTypingText}>
+                    Sedang mengetik
+                    <span className={styles.typingDotsInline} aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      className={`${styles.inlineStatusDot} ${
+                        isActiveRoomOnline ? styles.dotOnline : styles.dotOffline
+                      }`}
+                    />
+                    <span>{isActiveRoomOnline ? 'Online' : 'Offline'}</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -972,6 +1162,22 @@ const ChatDashboardSection = ({
             </button>
           </div>
 
+          {notificationPermission === 'default' && (
+            <button
+              type="button"
+              className={styles.enableNotifBanner}
+              onClick={async () => {
+                const res = await requestNotificationPermission?.();
+                if (res === 'granted') {
+                  toast.success('Notifikasi pesan aktif.');
+                }
+              }}
+            >
+              <FaBell size={12} aria-hidden="true" />
+              <span>Aktifkan notifikasi pesan agar tetap tahu saat tab tertutup</span>
+            </button>
+          )}
+
           <div className={styles.waTabRow} role="tablist" aria-label="Pilih ruang obrolan">
             <button
               type="button"
@@ -983,7 +1189,9 @@ const ChatDashboardSection = ({
               <FaUserGroup size={14} aria-hidden="true" />
               <span>Teman</span>
               {totalFriendUnread > 0 && (
-                <span className={styles.tabCountBadge}>{totalFriendUnread}</span>
+                <span className={styles.tabCountBadge}>
+                  {totalFriendUnread > 99 ? '99+' : totalFriendUnread}
+                </span>
               )}
             </button>
             <button
@@ -1049,6 +1257,15 @@ const ChatDashboardSection = ({
                   </p>
                 </div>
               )}
+              {isActiveRoomTyping && (
+                <div className={`${styles.msgRow} ${styles.msgOther}`}>
+                  <div className={styles.typingBubble} aria-label="Sedang mengetik">
+                    <span className={styles.typingDot} />
+                    <span className={styles.typingDot} />
+                    <span className={styles.typingDot} />
+                  </div>
+                </div>
+              )}
               <div ref={personalChatEndRef} />
             </div>
 
@@ -1059,7 +1276,10 @@ const ChatDashboardSection = ({
                 placeholder="Ketik pesan..."
                 maxLength={CHAT_MAX_LENGTH}
                 value={inputPersonalChat}
-                onChange={(e) => setInputPersonalChat(e.target.value)}
+                onChange={handlePersonalInputChange}
+                onBlur={() => {
+                  if (activePersonalRoom?.id) emitTypingStop?.(activePersonalRoom.id);
+                }}
                 disabled={sendingPersonalChat}
               />
               <button
@@ -1177,9 +1397,7 @@ const ChatDashboardSection = ({
                 e.preventDefault();
                 handleSendChat(e);
               }}
-              className={`${styles.composerBar} ${
-                reserveBottomDock ? styles.composerBarWithDock : ''
-              }`}
+              className={styles.composerBar}
             >
               <input
                 type="text"
