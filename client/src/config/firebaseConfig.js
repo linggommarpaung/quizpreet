@@ -2,7 +2,7 @@
 
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { getFirestore, initializeFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 import { getFunctions } from "firebase/functions"; // <-- 1. Impor getFunctions
 
@@ -47,6 +47,17 @@ export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfi
 
 // Inisialisasi dan ekspor layanan Firebase
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+
+let firestoreDb;
+try {
+  firestoreDb = initializeFirestore(app, {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+  });
+} catch {
+  firestoreDb = getFirestore(app);
+}
+export const db = firestoreDb;
+
 export const storage = getStorage(app);
 export const functions = getFunctions(app); // <-- 2. Inisialisasi dan ekspor functions

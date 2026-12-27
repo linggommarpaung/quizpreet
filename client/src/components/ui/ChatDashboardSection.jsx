@@ -44,6 +44,7 @@ import {
   sendPrivateMessage,
   markPrivateMessagesRead,
 } from '../../services/chatService';
+import { isUserPresenceOnline } from '../../utils/presence';
 import UserQuickCardModal, { ConfirmUnfollowModal } from './UserQuickCardModal';
 import styles from './ChatDashboardSection.module.css';
 
@@ -499,7 +500,7 @@ const ChatDashboardSection = ({
 
   const renderMessageStatus = (msg) => {
     if (msg.uid !== currentUser?.uid) return null;
-    const isRecipientOnline = onlineUserIds.includes(activePersonalRoom?.id);
+    const isRecipientOnline = isUserPresenceOnline(activePersonalRoom, onlineUserIds);
     if (msg.status === 'read') {
       return <FaCheckDouble className={`${styles.tickIcon} ${styles.tickRead}`} aria-hidden="true" />;
     }
@@ -516,7 +517,7 @@ const ChatDashboardSection = ({
   );
 
   const isActiveRoomOnline = Boolean(
-    activePersonalRoom && onlineUserIds.includes(activePersonalRoom.id)
+    activePersonalRoom && isUserPresenceOnline(activePersonalRoom, onlineUserIds)
   );
 
   const resolveUserProfile = (uid) => {
@@ -531,7 +532,7 @@ const ChatDashboardSection = ({
   };
 
   const renderContactRow = (user, isMutualFriendRow) => {
-    const isOnline = onlineUserIds.includes(user.id);
+    const isOnline = isUserPresenceOnline(user, onlineUserIds);
     const userUnreadCount = unreadPerUser[user.id] || 0;
     const isBusy = followBusyId === user.id;
     const isFollower = followerIdSet.has(user.id);

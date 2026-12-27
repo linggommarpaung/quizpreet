@@ -240,7 +240,10 @@ export function AuthProvider({ children }) {
   const signOut = useCallback(async () => {
     const uid = auth.currentUser?.uid;
     if (uid) {
-      updateDoc(doc(db, 'users', uid), { isOnline: false }).catch(() => {});
+      updateDoc(doc(db, 'users', uid), {
+        isOnline: false,
+        lastSeen: serverTimestamp(),
+      }).catch(() => {});
     }
     try {
       await firebaseSignout(auth);

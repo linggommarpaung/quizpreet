@@ -7,9 +7,8 @@ import {
   collection,
   doc,
   onSnapshot,
+  runTransaction,
   updateDoc,
-  writeBatch,
-  increment,
   serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
@@ -709,20 +708,40 @@ const ProfilePage = ({ targetUserId = null }) => {
     try {
       const targetRef = doc(db, 'users', viewedUid);
       const receiptRef = doc(db, 'users', viewedUid, 'likedBy', currentUser.uid);
-      const batch = writeBatch(db);
 
-      if (hasLiked) {
-        batch.delete(receiptRef);
-        batch.update(targetRef, { likes: increment(-1) });
-      } else {
-        batch.set(receiptRef, { createdAt: serverTimestamp() });
-        batch.update(targetRef, { likes: increment(1) });
-      }
+      await runTransaction(db, async (tx) => {
+        const [targetSnap, receiptSnap] = await Promise.all([
+          tx.get(targetRef),
+          tx.get(receiptRef),
+        ]);
 
-      await batch.commit();
+        if (!targetSnap.exists()) {
+          throw new Error('Profil tidak ditemukan.');
+        }
+
+        const rawTargetLikes = targetSnap.data()?.likes;
+        const currentLikes =
+          typeof rawTargetLikes === 'number' &&
+          Number.isFinite(rawTargetLikes) &&
+          rawTargetLikes > 0
+            ? Math.floor(rawTargetLikes)
+            : 0;
+
+        if (receiptSnap.exists()) {
+          tx.delete(receiptRef);
+          tx.update(targetRef, { likes: Math.max(0, currentLikes - 1) });
+        } else {
+          tx.set(receiptRef, { createdAt: serverTimestamp() });
+          tx.update(targetRef, { likes: currentLikes + 1 });
+        }
+      });
     } catch (err) {
       console.error('Gagal memperbarui like profil:', err);
-      toast.error('Gagal memperbarui like profil.');
+      if (err?.code === 'permission-denied') {
+        toast.error('Izin like belum aktif. Perbarui firestore.rules di Firebase Console.');
+      } else {
+        toast.error('Gagal memperbarui like profil.');
+      }
     } finally {
       setLikeBusy(false);
     }

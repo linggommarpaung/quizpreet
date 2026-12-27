@@ -9,6 +9,7 @@ import {
   deleteDoc,
 } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
+import { isUserPresenceOnline, toPresenceMillis } from '../utils/presence';
 
 const toMillis = (value) => {
   if (!value) return 0;
@@ -56,7 +57,8 @@ export const normalizeUserDoc = (id, data = {}) => {
     exp: Number.isFinite(Number(data.exp)) ? Number(data.exp) : 0,
     koin: Number.isFinite(Number(data.koin)) ? Number(data.koin) : 0,
     streak: Number.isFinite(Number(data.streak)) ? Number(data.streak) : 0,
-    isOnline: Boolean(data.isOnline),
+    isOnline: isUserPresenceOnline(data),
+    lastSeenMs: toPresenceMillis(data.lastSeen),
     emailVerified: Boolean(data.emailVerified),
     createdAtMs: toMillis(data.createdAt),
     joinedAt: formatJoinedDate(data.createdAt),

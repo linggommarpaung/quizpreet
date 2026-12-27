@@ -116,6 +116,10 @@ service cloud.firestore {
           || (request.resource.data.followingCount is int && request.resource.data.followingCount >= 0))
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['learningLevel'])
           || request.resource.data.learningLevel in ['fondasi', 'eksplorasi', 'masteri'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isOnline'])
+          || request.resource.data.isOnline is bool)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastSeen'])
+          || request.resource.data.lastSeen == request.time)
       ) || (
         isSignedIn()
         && request.auth.uid != userId
@@ -123,13 +127,27 @@ service cloud.firestore {
         && request.resource.data.likes is int
         && request.resource.data.likes >= 0
         && (
-          (request.resource.data.likes == resource.data.get('likes', 0) + 1
+          (
+            (
+              (resource.data.get('likes', 0) is number
+                && request.resource.data.likes == resource.data.get('likes', 0) + 1)
+              || (!(resource.data.get('likes', 0) is number)
+                && request.resource.data.likes == 1)
+            )
             && !exists(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid))
-            && existsAfter(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid)))
-          || (resource.data.get('likes', 0) > 0
-            && request.resource.data.likes == resource.data.get('likes', 0) - 1
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid))
+          )
+          || (
+            (
+              (resource.data.get('likes', 0) is number
+                && resource.data.get('likes', 0) > 0
+                && request.resource.data.likes == resource.data.get('likes', 0) - 1)
+              || ((!(resource.data.get('likes', 0) is number) || resource.data.get('likes', 0) <= 0)
+                && request.resource.data.likes == 0)
+            )
             && exists(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid))
-            && !existsAfter(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid)))
+            && !existsAfter(/databases/$(database)/documents/users/$(userId)/likedBy/$(request.auth.uid))
+          )
         )
       ) || (
         isSignedIn()
