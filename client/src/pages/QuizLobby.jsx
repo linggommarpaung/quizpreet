@@ -1,7 +1,9 @@
 // client/src/pages/QuizLobby.jsx
 // Menu, Lobby, dan Arena Duel 1v1 real-time (Create Match / Join Match)
-// dengan undangan teman mutual online, 2 mode (Rebutan Soal / Cepat-Cepatan),
-// input custom (Numpad/Keyboard tanpa keyboard HP), auto-pause lag & deteksi AFK via Socket.IO.
+// Arsitektur ganda:
+// - Firestore (`duelRooms/{roomId}`) + localStorage menyimpan room & otomatis dihapus saat selesai/keluar tiba-tiba.
+// - Socket.IO berjalan sebagai pemantau ultra-cepat (status aktif/AFK/lag, undangan instan, & penentu siapa tercepat klik REBUT SOAL).
+// - Fallback otomatis ke Socket.IO penuh bila aturan Firestore `duelRooms` belum di-deploy.
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useOutletContext } from 'react-router-dom';
@@ -19,24 +21,87 @@ import {
   FaCircleUser,
   FaPause,
   FaStopwatch,
-  FaMinus,
-  FaPlus,
+  FaLink,
+  FaLayerGroup,
+  FaCompass,
+  FaSeedling,
+  FaCrown,
+  FaCalculator,
+  FaFlask,
+  FaGlobe,
+  FaLanguage,
+  FaBookOpen,
+  FaRightToBracket,
+  FaSpinner,
+  FaPaste,
+  FaShieldHalved,
 } from 'react-icons/fa6';
 import { db } from '../config/firebaseConfig';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
-import { ADMIN_LEVEL_OPTIONS, getAdminLevelLabel } from '../constants/learningLevel';
+import { LEARNING_LEVELS } from '../constants/learningLevel';
 import {
   fetchAvailableDuelSubjects,
   fetchDuelQuestionsForMatch,
 } from '../services/duelQuestionService';
+import {
+  DUEL_REVEAL_DELAY_MS,
+  advanceDuelRoundInFirestore,
+  buzzDuelInFirestore,
+  clearActiveDuelSession,
+  createDuelRoomInFirestore,
+  deleteDuelRoomInFirestore,
+  finishDuelForfeitInFirestore,
+  joinDuelRoomInFirestore,
+  leaveDuelRoomInFirestore,
+  sendDuelInviteInFirestore,
+  setDuelPauseInFirestore,
+  startDuelMatchInFirestore,
+  submitDuelAnswerInFirestore,
+  subscribeDuelRoom,
+  timeoutDuelRoundInFirestore,
+} from '../services/duelRoomService';
 import RichMathContent from '../components/ui/RichMathContent';
 import CustomAnswerInput from '../components/ui/CustomAnswerInput';
 import ConfirmExitModal from '../components/ui/ConfirmExitModal';
 import styles from './QuizLobby.module.css';
 
-const QUESTION_COUNT_MIN = 5;
-const QUESTION_COUNT_MAX = 10;
+const QUESTION_COUNT_OPTIONS = [5, 6, 7, 8, 9, 10];
+
+const DUEL_LEVEL_OPTIONS = [
+  {
+    id: 'semua',
+    label: 'Semua Jalur',
+    desc: 'Campuran semua tingkat',
+    icon: FaLayerGroup,
+  },
+  ...LEARNING_LEVELS.map((lvl) => ({
+    id: lvl.id,
+    label: lvl.label,
+    desc: lvl.desc,
+    icon:
+      lvl.id === 'fondasi'
+        ? FaSeedling
+        : lvl.id === 'masteri'
+          ? FaCrown
+          : FaCompass,
+  })),
+];
+
+const getSubjectIcon = (subjectId) => {
+  const id = String(subjectId || '').toUpperCase();
+  if (id.includes('MTK') || id.includes('MAT')) return FaCalculator;
+  if (id.includes('IPA') || id.includes('FIS') || id.includes('KIM') || id.includes('BIO')) return FaFlask;
+  if (id.includes('IPS') || id.includes('GEO') || id.includes('SEJ') || id.includes('EKO')) return FaGlobe;
+  if (id === 'EN' || id.includes('ING') || id.includes('ENG')) return FaLanguage;
+  return FaBookOpen;
+};
+
+const getCleanLevelLabel = (levelId) => {
+  const clean = String(levelId || '').trim().toLowerCase();
+  const found = DUEL_LEVEL_OPTIONS.find((item) => item.id === clean);
+  return found ? found.label : 'Semua Jalur';
+};
 
 const QuizLobby = () => {
   const { currentUser } = useAuth();
@@ -60,10 +125,16 @@ const QuizLobby = () => {
   const [selectedMode, setSelectedMode] = useState('rebutan'); // 'rebutan' | 'cepat'
   const [inputRoomCode, setInputRoomCode] = useState('');
 
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [joiningRoom, setJoiningRoom] = useState(false);
+  const [copiedType, setCopiedType] = useState(''); // 'code' | 'link' | ''
+
+  const [roomEngine, setRoomEngine] = useState('firestore'); // 'firestore' | 'socket'
   const [lobbyData, setLobbyData] = useState(null);
   const [startingMatch, setStartingMatch] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [fastBuzzWinner, setFastBuzzWinner] = useState(null); // { questionIndex, winnerUid, winnerName }
 
   // State undangan teman mutual online
   const [allUsers, setAllUsers] = useState([]);
@@ -72,10 +143,48 @@ const QuizLobby = () => {
   const [inviteStatusByUid, setInviteStatusByUid] = useState({}); // { [uid]: { status, reason } }
 
   const hasRequestedStatus = useRef(false);
+  const lastHandledCreatedRoomRef = useRef('');
+  const createTimeoutRef = useRef(null);
+  const joinTimeoutRef = useRef(null);
+  const copiedTimerRef = useRef(null);
+  const advanceTimerRef = useRef(null);
+  const finishDeleteTimerRef = useRef(null);
+  const lobbyDataRef = useRef(null);
+  const roomEngineRef = useRef('firestore');
+  const seenDeclineTsRef = useRef({});
+  const buzzInFlightRef = useRef(false);
+  const lastChallengerUidRef = useRef(null);
+
+  useEffect(() => {
+    lobbyDataRef.current = lobbyData;
+  }, [lobbyData]);
+
+  useEffect(() => {
+    roomEngineRef.current = roomEngine;
+  }, [roomEngine]);
+
   const roomCodeUpper = lobbyId ? lobbyId.trim().toUpperCase() : '';
   const isInsideLobby = Boolean(roomCodeUpper);
   const match = lobbyData?.match || null;
   const isMatchActive = match && (match.status === 'playing' || match.status === 'paused');
+  const isHostUser = Boolean(lobbyData?.host?.uid && lobbyData.host.uid === currentUser?.uid);
+
+  const selectedSubjectMeta = useMemo(
+    () => subjectsList.find((s) => s.id === selectedSubject) || subjectsList[0] || { id: 'MTK', name: 'Matematika' },
+    [subjectsList, selectedSubject]
+  );
+
+  // Bersihkan timer lokal saat komponen dilepas
+  useEffect(
+    () => () => {
+      if (createTimeoutRef.current) window.clearTimeout(createTimeoutRef.current);
+      if (joinTimeoutRef.current) window.clearTimeout(joinTimeoutRef.current);
+      if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
+      if (finishDeleteTimerRef.current) window.clearTimeout(finishDeleteTimerRef.current);
+    },
+    []
+  );
 
   // Sembunyikan bottom nav & matikan notifikasi saat berada di ruang duel aktif
   useEffect(() => {
@@ -146,82 +255,378 @@ const QuizLobby = () => {
     );
   }, [allUsers, followersList, followingList, onlineUserIds, currentUser?.uid]);
 
-  // Timer lokal ringan untuk tampilan countdown detik (server tetap authoritative)
+  // Sinkronisasi room real-time dari Firestore (`duelRooms/{roomId}`)
   useEffect(() => {
-    if (!isMatchActive) return undefined;
-    const id = window.setInterval(() => setNowMs(Date.now()), 250);
-    return () => window.clearInterval(id);
-  }, [isMatchActive]);
+    if (!roomCodeUpper || !currentUser?.uid || roomEngine !== 'firestore') return undefined;
 
-  // Heartbeat real-time 2 detik + visibilitychange untuk auto-pause lag/AFK
-  useEffect(() => {
-    if (!socket || !currentUser?.uid || !roomCodeUpper || !isMatchActive) return undefined;
+    let active = true;
+    let joinedAttempted = false;
 
-    const sendHeartbeat = () => {
-      socket.emit('duel_heartbeat', {
-        roomId: roomCodeUpper,
-        uid: currentUser.uid,
-        visible: document.visibilityState === 'visible',
-      });
-    };
+    const unsubscribe = subscribeDuelRoom(
+      roomCodeUpper,
+      (data) => {
+        if (!active) return;
 
-    sendHeartbeat();
-    const hbInterval = window.setInterval(sendHeartbeat, 2000);
-    document.addEventListener('visibilitychange', sendHeartbeat);
+        // Bila user masuk lewat link/undangan dan belum menjadi challenger, otomatis isi slot
+        if (
+          !joinedAttempted &&
+          data.host?.uid !== currentUser.uid &&
+          (!data.challenger || data.challenger.uid === currentUser.uid)
+        ) {
+          joinedAttempted = true;
+          joinDuelRoomInFirestore({
+            roomId: roomCodeUpper,
+            uid: currentUser.uid,
+            name: currentUser.username || currentUser.name || 'Penantang',
+            photoURL: currentUser.photoURL || '',
+          }).catch(() => {});
+        }
+
+        // Notifikasi saat lawan baru masuk/keluar
+        const nextChalUid = data.challenger?.uid || null;
+        if (lastChallengerUidRef.current !== null && lastChallengerUidRef.current !== nextChalUid) {
+          if (nextChalUid && data.host?.uid === currentUser.uid) {
+            toast.success(`${data.challenger?.name || 'Lawan'} bergabung ke lobby!`);
+          } else if (!nextChalUid && data.host?.uid === currentUser.uid && data.status === 'waiting') {
+            toast.error('Lawan keluar dari lobby.');
+          }
+        }
+        lastChallengerUidRef.current = nextChalUid;
+
+        // Sinkronkan penolakan undangan dari Firestore (agar host tetap dapat alasan meski socket reconnect)
+        if (data.inviteDeclines && data.host?.uid === currentUser.uid) {
+          Object.entries(data.inviteDeclines).forEach(([declinerUid, info]) => {
+            const ts = Number(info?.declinedAtMs || 0);
+            if (ts > (seenDeclineTsRef.current[declinerUid] || 0)) {
+              const isFirstLoad = Object.keys(seenDeclineTsRef.current).length === 0 && Date.now() - ts > 5000;
+              seenDeclineTsRef.current[declinerUid] = ts;
+              setInviteStatusByUid((prev) => ({
+                ...prev,
+                [declinerUid]: { status: 'declined', reason: info?.reason || 'Lain kali ya' },
+              }));
+              if (!isFirstLoad) {
+                toast(`${info?.name || 'Teman'} menolak: ${info?.reason || 'Lain kali ya'}`, {
+                  icon: '💬',
+                  duration: 4200,
+                });
+              }
+            }
+          });
+        }
+
+        setLobbyData(data);
+        setStartingMatch(false);
+      },
+      () => {
+        if (!active) return;
+        // Jika room dihapus di Firestore saat masih di lobby/belum selesai, cek apakah socket fallback masih ada
+        const prevMatch = lobbyDataRef.current?.match;
+        if (prevMatch?.status === 'finished') {
+          clearActiveDuelSession(roomCodeUpper);
+          return;
+        }
+        if (socket?.connected && !lobbyDataRef.current) {
+          setRoomEngine('socket');
+          socket.emit('get_room_status', {
+            roomId: roomCodeUpper,
+            uid: currentUser.uid,
+            name: currentUser.username || currentUser.name || 'Pemain',
+            photoURL: currentUser.photoURL || '',
+          });
+          return;
+        }
+        clearActiveDuelSession(roomCodeUpper);
+        setLobbyData(null);
+        toast.error('Room duel sudah ditutup atau berakhir.');
+        navigate('/contest/1v1');
+      },
+      (err) => {
+        if (!active) return;
+        if (err?.code === 'permission-denied') {
+          setRoomEngine('socket');
+          if (socket) {
+            socket.emit('get_room_status', {
+              roomId: roomCodeUpper,
+              uid: currentUser.uid,
+              name: currentUser.username || currentUser.name || 'Pemain',
+              photoURL: currentUser.photoURL || '',
+            });
+          }
+        }
+      }
+    );
 
     return () => {
-      window.clearInterval(hbInterval);
-      document.removeEventListener('visibilitychange', sendHeartbeat);
+      active = false;
+      unsubscribe();
     };
-  }, [socket, currentUser?.uid, roomCodeUpper, isMatchActive]);
+  }, [roomCodeUpper, currentUser?.uid, currentUser?.username, currentUser?.name, currentUser?.photoURL, roomEngine, socket, navigate]);
 
-  // Listener Socket.IO real-time
+  // Reset fast buzz lock lokal ketika berganti soal
+  const currentQuestionIdx = match?.currentIndex ?? -1;
+  useEffect(() => {
+    setFastBuzzWinner(null);
+    buzzInFlightRef.current = false;
+    if (socket?.connected && roomCodeUpper && match?.roundPhase === 'open') {
+      socket.emit('duel_clear_buzz', { roomId: roomCodeUpper, questionIndex: currentQuestionIdx });
+    }
+  }, [currentQuestionIdx, match?.roundPhase, roomCodeUpper, socket]);
+
+  // Auto-advance ronde setelah reveal (Firestore mode — host jadi penggerak utama, challenger ikut backup)
+  useEffect(() => {
+    if (roomEngine !== 'firestore' || !roomCodeUpper || !match) return undefined;
+    if (match.status !== 'playing' || match.roundPhase !== 'reveal') {
+      if (advanceTimerRef.current) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+      return undefined;
+    }
+
+    const expectedIdx = match.currentIndex;
+    const delay = isHostUser ? DUEL_REVEAL_DELAY_MS : DUEL_REVEAL_DELAY_MS + 900;
+    if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
+    advanceTimerRef.current = window.setTimeout(() => {
+      advanceDuelRoundInFirestore({ roomId: roomCodeUpper, expectedIndex: expectedIdx }).catch(() => {});
+    }, delay);
+
+    return () => {
+      if (advanceTimerRef.current) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+    };
+  }, [roomEngine, roomCodeUpper, match, isHostUser]);
+
+  // Hapus otomatis dokumen room Firestore setelah game selesai (tunggu 15 detik agar hasil terbaca kedua pemain)
+  useEffect(() => {
+    if (!roomCodeUpper || match?.status !== 'finished') return undefined;
+    clearActiveDuelSession(roomCodeUpper);
+
+    if (roomEngine === 'firestore') {
+      if (finishDeleteTimerRef.current) window.clearTimeout(finishDeleteTimerRef.current);
+      finishDeleteTimerRef.current = window.setTimeout(() => {
+        deleteDuelRoomInFirestore(roomCodeUpper);
+      }, 15000);
+    }
+
+    if (socket?.connected) {
+      socket.emit('duel_unwatch_room', { roomId: roomCodeUpper, uid: currentUser?.uid });
+    }
+
+    return () => {
+      if (finishDeleteTimerRef.current) {
+        window.clearTimeout(finishDeleteTimerRef.current);
+        finishDeleteTimerRef.current = null;
+      }
+    };
+  }, [roomCodeUpper, match?.status, roomEngine, socket, currentUser?.uid]);
+
+  // Cek timer lokal + auto-timeout ronde & forfeit pause pada mode Firestore
+  useEffect(() => {
+    if (!isMatchActive) return undefined;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+
+      if (roomEngineRef.current !== 'firestore' || !roomCodeUpper) return;
+      const curMatch = lobbyDataRef.current?.match;
+      if (!curMatch) return;
+
+      if (curMatch.status === 'playing' && curMatch.roundEndsAt && now >= curMatch.roundEndsAt) {
+        timeoutDuelRoundInFirestore({
+          roomId: roomCodeUpper,
+          expectedIndex: curMatch.currentIndex,
+        }).catch(() => {});
+      } else if (
+        curMatch.status === 'paused' &&
+        curMatch.pauseDeadlineAt &&
+        now >= curMatch.pauseDeadlineAt &&
+        curMatch.pausedByUid
+      ) {
+        finishDuelForfeitInFirestore({
+          roomId: roomCodeUpper,
+          forfeitByUid: curMatch.pausedByUid,
+        }).catch(() => {});
+      }
+    }, 350);
+    return () => window.clearInterval(id);
+  }, [isMatchActive, roomCodeUpper]);
+
+  // Pemantau presence ultra-cepat via Socket.IO (untuk room Firestore) + heartbeat mode socket
+  useEffect(() => {
+    if (!socket || !currentUser?.uid || !roomCodeUpper) return undefined;
+
+    const myName = currentUser.username || currentUser.name || 'Pemain';
+    const role = isHostUser ? 'host' : 'challenger';
+
+    const sendPing = () => {
+      if (!socket.connected) return;
+      if (roomEngine === 'firestore') {
+        socket.emit('duel_presence_ping', {
+          roomId: roomCodeUpper,
+          uid: currentUser.uid,
+          name: myName,
+          visible: document.visibilityState === 'visible',
+          playing: Boolean(isMatchActive),
+        });
+      } else if (isMatchActive) {
+        socket.emit('duel_heartbeat', {
+          roomId: roomCodeUpper,
+          uid: currentUser.uid,
+          visible: document.visibilityState === 'visible',
+        });
+      }
+    };
+
+    if (roomEngine === 'firestore') {
+      socket.emit('duel_watch_room', {
+        roomId: roomCodeUpper,
+        uid: currentUser.uid,
+        name: myName,
+        role,
+        playing: Boolean(isMatchActive),
+      });
+    }
+
+    sendPing();
+    const hbInterval = window.setInterval(sendPing, isMatchActive ? 1500 : 4000);
+    const handleVis = () => {
+      sendPing();
+      // Bila tab tersembunyi saat duel aktif (Firestore mode), pause langsung meski tanpa socket
+      if (roomEngine === 'firestore' && isMatchActive && document.visibilityState === 'hidden') {
+        setDuelPauseInFirestore({
+          roomId: roomCodeUpper,
+          paused: true,
+          pausedByUid: currentUser.uid,
+          pausedByName: myName,
+          pauseReason: 'afk',
+        }).catch(() => {});
+      } else if (
+        roomEngine === 'firestore' &&
+        match?.status === 'paused' &&
+        match?.pausedByUid === currentUser.uid &&
+        document.visibilityState === 'visible'
+      ) {
+        setDuelPauseInFirestore({ roomId: roomCodeUpper, paused: false }).catch(() => {});
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVis);
+    return () => {
+      window.clearInterval(hbInterval);
+      document.removeEventListener('visibilitychange', handleVis);
+      if (roomEngine === 'firestore' && socket.connected) {
+        socket.emit('duel_unwatch_room', { roomId: roomCodeUpper, uid: currentUser.uid });
+      }
+    };
+  }, [socket, currentUser?.uid, currentUser?.username, currentUser?.name, roomCodeUpper, roomEngine, isHostUser, isMatchActive, match?.status, match?.pausedByUid]);
+
+  // Saat menutup tab / reload keluar tiba-tiba, beri tahu socket segera
+  useEffect(() => {
+    if (!roomCodeUpper || !currentUser?.uid) return undefined;
+    const handlePageHide = () => {
+      if (socket?.connected) {
+        socket.emit('duel_unwatch_room', { roomId: roomCodeUpper, uid: currentUser.uid });
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => window.removeEventListener('pagehide', handlePageHide);
+  }, [roomCodeUpper, currentUser?.uid, socket]);
+
+  // Helper transisi masuk room baru tanpa duplikasi toast/emit
+  const enterCreatedRoom = useCallback(
+    (roomId, lobby, engine = 'firestore') => {
+      if (!roomId) return;
+      const upper = String(roomId).trim().toUpperCase();
+      if (lastHandledCreatedRoomRef.current === upper) return;
+      lastHandledCreatedRoomRef.current = upper;
+      if (createTimeoutRef.current) {
+        window.clearTimeout(createTimeoutRef.current);
+        createTimeoutRef.current = null;
+      }
+      setRoomEngine(engine);
+      setCreatingRoom(false);
+      hasRequestedStatus.current = true;
+      lastChallengerUidRef.current = null;
+      seenDeclineTsRef.current = {};
+      if (lobby) setLobbyData(lobby);
+      toast.success('Room duel siap!', { id: 'duel-room-created' });
+      navigate(`/contest/1v1/lobby/${upper}`);
+    },
+    [navigate]
+  );
+
+  // Listener Socket.IO real-time (buzzer kilat, pause/resume, undangan, & fallback mode socket)
   useEffect(() => {
     if (!socket) return undefined;
 
     const handleRoomCreated = ({ roomId, lobby }) => {
-      if (lobby) setLobbyData(lobby);
-      toast.success('Room duel siap!');
-      navigate(`/contest/1v1/lobby/${roomId}`);
+      if (roomEngineRef.current !== 'socket') return;
+      enterCreatedRoom(roomId, lobby, 'socket');
     };
 
     const handleRoomUpdated = (data) => {
-      setLobbyData(data);
+      if (joinTimeoutRef.current) {
+        window.clearTimeout(joinTimeoutRef.current);
+        joinTimeoutRef.current = null;
+      }
+      setJoiningRoom(false);
+      if (roomEngineRef.current === 'socket') {
+        setLobbyData(data);
+      }
     };
 
     const handleDuelState = (data) => {
-      setLobbyData(data);
+      if (roomEngineRef.current === 'socket') {
+        setLobbyData(data);
+      }
     };
 
     const handleGameStarted = (data) => {
-      setStartingMatch(false);
-      setLobbyData(data);
-      toast.success('Duel dimulai!');
+      if (roomEngineRef.current === 'socket') {
+        setStartingMatch(false);
+        setLobbyData(data);
+        toast.success('Duel dimulai!');
+      }
     };
 
     const handleJoinError = ({ message }) => {
+      if (roomEngineRef.current !== 'socket') return;
+      if (joinTimeoutRef.current) {
+        window.clearTimeout(joinTimeoutRef.current);
+        joinTimeoutRef.current = null;
+      }
+      setJoiningRoom(false);
       toast.error(message || 'Gagal bergabung ke room.');
       setLobbyData(null);
       navigate('/contest/1v1');
     };
 
     const handleDuelError = ({ message }) => {
+      if (roomEngineRef.current !== 'socket') return;
       setStartingMatch(false);
       toast.error(message || 'Gagal memulai duel.');
     };
 
     const handleChallengerJoined = ({ message }) => {
-      toast.success(message || 'Lawan bergabung!');
+      if (roomEngineRef.current === 'socket') {
+        toast.success(message || 'Lawan bergabung!');
+      }
     };
 
     const handleChallengerLeft = ({ message }) => {
-      toast.error(message || 'Lawan keluar dari lobby.');
+      if (roomEngineRef.current === 'socket') {
+        toast.error(message || 'Lawan keluar dari lobby.');
+      }
     };
 
     const handlePlayerLeft = ({ message }) => {
-      toast.error(message || 'Host membubarkan room.');
-      setLobbyData(null);
-      navigate('/contest/1v1');
+      if (roomEngineRef.current === 'socket') {
+        toast.error(message || 'Host membubarkan room.');
+        setLobbyData(null);
+        navigate('/contest/1v1');
+      }
     };
 
     const handleInviteFeedback = ({ recipientUid, status, message }) => {
@@ -231,7 +636,7 @@ const QuizLobby = () => {
           [recipientUid]: { status: 'sent', reason: '' },
         }));
         toast.success(message || 'Undangan terkirim.');
-      } else {
+      } else if (roomEngineRef.current === 'socket') {
         toast.error(message || 'Teman sedang offline.');
       }
     };
@@ -247,6 +652,31 @@ const QuizLobby = () => {
       });
     };
 
+    // Event kilat dari Socket.IO watcher untuk room Firestore
+    const handleFastBuzzWinner = (payload) => {
+      if (!payload || payload.roomId !== roomCodeUpper) return;
+      setFastBuzzWinner((prev) => {
+        if (prev && prev.questionIndex === payload.questionIndex) return prev;
+        return payload;
+      });
+    };
+
+    const handlePauseBroadcast = ({ roomId, pausedByUid, pausedByName, pauseReason }) => {
+      if (roomEngineRef.current !== 'firestore' || roomId !== roomCodeUpper) return;
+      setDuelPauseInFirestore({
+        roomId: roomCodeUpper,
+        paused: true,
+        pausedByUid,
+        pausedByName,
+        pauseReason,
+      }).catch(() => {});
+    };
+
+    const handleResumeBroadcast = ({ roomId }) => {
+      if (roomEngineRef.current !== 'firestore' || roomId !== roomCodeUpper) return;
+      setDuelPauseInFirestore({ roomId: roomCodeUpper, paused: false }).catch(() => {});
+    };
+
     socket.on('room_created', handleRoomCreated);
     socket.on('room_updated', handleRoomUpdated);
     socket.on('duel_state_update', handleDuelState);
@@ -258,6 +688,9 @@ const QuizLobby = () => {
     socket.on('player_left_broadcast', handlePlayerLeft);
     socket.on('duel_invite_feedback', handleInviteFeedback);
     socket.on('duel_invite_declined', handleInviteDeclined);
+    socket.on('duel_buzz_winner', handleFastBuzzWinner);
+    socket.on('duel_pause_broadcast', handlePauseBroadcast);
+    socket.on('duel_resume_broadcast', handleResumeBroadcast);
 
     return () => {
       socket.off('room_created', handleRoomCreated);
@@ -271,85 +704,276 @@ const QuizLobby = () => {
       socket.off('player_left_broadcast', handlePlayerLeft);
       socket.off('duel_invite_feedback', handleInviteFeedback);
       socket.off('duel_invite_declined', handleInviteDeclined);
+      socket.off('duel_buzz_winner', handleFastBuzzWinner);
+      socket.off('duel_pause_broadcast', handlePauseBroadcast);
+      socket.off('duel_resume_broadcast', handleResumeBroadcast);
     };
-  }, [socket, navigate]);
+  }, [socket, navigate, enterCreatedRoom, roomCodeUpper]);
 
-  // Sinkronisasi room saat masuk URL `/contest/1v1/lobby/:lobbyId`
+  // Reset state ketika kembali ke menu utama `/contest/1v1`
   useEffect(() => {
-    if (!socket || !currentUser?.uid) return;
-    if (roomCodeUpper) {
-      if (!hasRequestedStatus.current) {
-        socket.emit('get_room_status', {
-          roomId: roomCodeUpper,
-          uid: currentUser.uid,
-          name: currentUser.username || currentUser.name || 'Pemain',
-          photoURL: currentUser.photoURL || '',
-        });
-        hasRequestedStatus.current = true;
-      }
-    } else {
-      setLobbyData(null);
-      setInviteStatusByUid({});
-      hasRequestedStatus.current = false;
-    }
-  }, [socket, roomCodeUpper, currentUser]);
+    if (roomCodeUpper) return;
+    setLobbyData(null);
+    setInviteStatusByUid({});
+    setFastBuzzWinner(null);
+    hasRequestedStatus.current = false;
+    lastHandledCreatedRoomRef.current = '';
+    lastChallengerUidRef.current = null;
+    seenDeclineTsRef.current = {};
+  }, [roomCodeUpper]);
 
-  const handleCreateRoom = () => {
+  // Pastikan socket tersambung (dipakai khusus fallback socket)
+  const ensureSocketConnected = useCallback(
+    (timeoutMs = 4500) =>
+      new Promise((resolve) => {
+        if (!socket) {
+          resolve(false);
+          return;
+        }
+        if (socket.connected) {
+          resolve(true);
+          return;
+        }
+        let settled = false;
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timerId);
+          socket.off('connect', onConnect);
+          resolve(ok);
+        };
+        const onConnect = () => finish(true);
+        const timerId = window.setTimeout(() => finish(Boolean(socket.connected)), timeoutMs);
+        socket.on('connect', onConnect);
+        socket.connect();
+      }),
+    [socket]
+  );
+
+  // ==================== CREATE MATCH (FIRESTORE UTAMA + SOCKET FALLBACK) ====================
+  const handleCreateRoom = async () => {
+    if (creatingRoom) return;
     if (!currentUser?.uid) return toast.error('Silakan login terlebih dahulu.');
-    if (!socket) return toast.error('Koneksi real-time belum siap.');
-    const subInfo = subjectsList.find((s) => s.id === selectedSubject);
-    socket.emit('create_room', {
+
+    setCreatingRoom(true);
+    lastHandledCreatedRoomRef.current = '';
+
+    const payload = {
       uid: currentUser.uid,
       name: currentUser.username || currentUser.name || 'Host',
       photoURL: currentUser.photoURL || '',
       subject: selectedSubject,
-      subjectName: subInfo?.name || selectedSubject,
+      subjectName: selectedSubjectMeta?.name || selectedSubject,
       level: selectedLevel,
-      levelLabel: getAdminLevelLabel(selectedLevel),
+      levelLabel: getCleanLevelLabel(selectedLevel),
       mode: selectedMode,
       questionCount,
+    };
+
+    try {
+      const { roomId, lobby } = await createDuelRoomInFirestore(payload);
+      if (socket?.connected) {
+        socket.emit('duel_watch_room', {
+          roomId,
+          uid: currentUser.uid,
+          name: payload.name,
+          role: 'host',
+          playing: false,
+        });
+      }
+      enterCreatedRoom(roomId, lobby, 'firestore');
+      return;
+    } catch (fsError) {
+      console.warn('Gagal buat room di Firestore, mencoba jalur Socket.IO:', fsError?.code || fsError?.message);
+    }
+
+    // Fallback ke Socket.IO bila Firestore rules `duelRooms` belum di-deploy
+    const ready = await ensureSocketConnected(4000);
+    if (!ready) {
+      setCreatingRoom(false);
+      toast.error('Gagal membuat room. Pastikan aturan Firestore terbaru sudah di-deploy atau server backend aktif.');
+      return;
+    }
+
+    setRoomEngine('socket');
+    if (createTimeoutRef.current) window.clearTimeout(createTimeoutRef.current);
+    createTimeoutRef.current = window.setTimeout(() => {
+      setCreatingRoom(false);
+      toast.error('Pembuatan room melebihi batas waktu. Coba tekan Buat Match lagi.');
+    }, 6000);
+
+    socket.emit('create_room', payload, (ack) => {
+      if (createTimeoutRef.current) {
+        window.clearTimeout(createTimeoutRef.current);
+        createTimeoutRef.current = null;
+      }
+      if (!ack?.ok) {
+        setCreatingRoom(false);
+        toast.error(ack?.message || 'Gagal membuat room duel.');
+        return;
+      }
+      enterCreatedRoom(ack.roomId, ack.lobby, 'socket');
     });
   };
 
-  const handleJoinRoom = () => {
+  // ==================== JOIN MATCH (FIRESTORE UTAMA + SOCKET FALLBACK) ====================
+  const handleJoinRoom = async () => {
+    if (joiningRoom) return;
     const cleanCode = inputRoomCode.trim().toUpperCase();
     if (cleanCode.length < 4) return toast.error('Masukkan kode room yang valid.');
     if (!currentUser?.uid) return toast.error('Silakan login terlebih dahulu.');
-    if (!socket) return toast.error('Koneksi real-time belum siap.');
 
-    hasRequestedStatus.current = true;
-    navigate(`/contest/1v1/lobby/${cleanCode}`);
-    socket.emit('join_room', {
-      roomId: cleanCode,
-      uid: currentUser.uid,
-      name: currentUser.username || currentUser.name || 'Penantang',
-      photoURL: currentUser.photoURL || '',
-    });
+    setJoiningRoom(true);
+    try {
+      const { roomId, lobby } = await joinDuelRoomInFirestore({
+        roomId: cleanCode,
+        uid: currentUser.uid,
+        name: currentUser.username || currentUser.name || 'Penantang',
+        photoURL: currentUser.photoURL || '',
+      });
+      setRoomEngine('firestore');
+      setLobbyData(lobby);
+      setJoiningRoom(false);
+      hasRequestedStatus.current = true;
+      navigate(`/contest/1v1/lobby/${roomId}`);
+      return;
+    } catch (fsError) {
+      const msg = fsError?.message || '';
+      if (
+        msg.includes('sudah penuh') ||
+        msg.includes('sudah dimulai')
+      ) {
+        setJoiningRoom(false);
+        toast.error(msg);
+        return;
+      }
+    }
+
+    // Fallback ke Socket.IO
+    const ready = await ensureSocketConnected(4000);
+    if (!ready) {
+      setJoiningRoom(false);
+      toast.error('Kode room tidak ditemukan atau sudah berakhir.');
+      return;
+    }
+
+    setRoomEngine('socket');
+    if (joinTimeoutRef.current) window.clearTimeout(joinTimeoutRef.current);
+    joinTimeoutRef.current = window.setTimeout(() => {
+      setJoiningRoom(false);
+      toast.error('Kode room tidak ditemukan atau sudah berakhir.');
+    }, 5500);
+
+    socket.emit(
+      'join_room',
+      {
+        roomId: cleanCode,
+        uid: currentUser.uid,
+        name: currentUser.username || currentUser.name || 'Penantang',
+        photoURL: currentUser.photoURL || '',
+      },
+      (ack) => {
+        if (joinTimeoutRef.current) {
+          window.clearTimeout(joinTimeoutRef.current);
+          joinTimeoutRef.current = null;
+        }
+        setJoiningRoom(false);
+        if (!ack?.ok) {
+          toast.error(ack?.message || 'Kode room tidak ditemukan.');
+          return;
+        }
+        hasRequestedStatus.current = true;
+        if (ack.lobby) setLobbyData(ack.lobby);
+        navigate(`/contest/1v1/lobby/${ack.roomId || cleanCode}`);
+      }
+    );
   };
 
-  const handleInviteFriend = (friend) => {
-    if (!socket || !currentUser?.uid || !roomCodeUpper || !friend?.uid) return;
-    socket.emit('duel_invite_send', {
-      roomId: roomCodeUpper,
-      senderUid: currentUser.uid,
-      senderName: currentUser.username || currentUser.name || 'Host',
-      senderPhoto: currentUser.photoURL || '',
-      recipientUid: friend.uid,
-    });
+  const handlePasteRoomCode = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const matchCode = String(text || '')
+        .toUpperCase()
+        .match(/[A-Z0-9]{4,6}/);
+      if (matchCode) {
+        setInputRoomCode(matchCode[0].slice(0, 6));
+        toast.success('Kode room ditempel!');
+      } else {
+        toast.error('Tidak ada kode room di clipboard.');
+      }
+    } catch {
+      toast.error('Akses clipboard ditolak browser.');
+    }
+  };
+
+  // Kirim undangan lewat Socket.IO & Firestore sekaligus agar cepat & pasti masuk
+  const handleInviteFriend = async (friend) => {
+    if (!currentUser?.uid || !roomCodeUpper || !friend?.uid) return;
+    const senderName = currentUser.username || currentUser.name || 'Host';
+    const senderPhoto = currentUser.photoURL || '';
+
+    if (socket?.connected) {
+      socket.emit('duel_invite_send', {
+        roomId: roomCodeUpper,
+        senderUid: currentUser.uid,
+        senderName,
+        senderPhoto,
+        recipientUid: friend.uid,
+      });
+    }
+
+    try {
+      await sendDuelInviteInFirestore({
+        roomId: roomCodeUpper,
+        senderUid: currentUser.uid,
+        senderName,
+        senderPhoto,
+        recipientUid: friend.uid,
+        subject: lobbyData?.subject || selectedSubject,
+        subjectName: lobbyData?.subjectName || selectedSubjectMeta?.name,
+        levelLabel: lobbyData?.levelLabel || getCleanLevelLabel(selectedLevel),
+        mode: lobbyData?.mode || selectedMode,
+        questionCount: lobbyData?.questionCount || questionCount,
+      });
+      setInviteStatusByUid((prev) => ({
+        ...prev,
+        [friend.uid]: { status: 'sent', reason: '' },
+      }));
+      if (!socket?.connected) {
+        toast.success('Undangan duel terkirim!');
+      }
+    } catch {
+      if (!socket?.connected) {
+        toast.error('Gagal mengirim undangan.');
+      }
+    }
+  };
+
+  const markCopied = (type, message) => {
+    setCopiedType(type);
+    toast.success(message);
+    if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopiedType(''), 2000);
+  };
+
+  const handleCopyCode = () => {
+    if (!roomCodeUpper) return;
+    navigator.clipboard?.writeText(roomCodeUpper).catch(() => {});
+    markCopied('code', 'Kode room berhasil disalin!');
   };
 
   const handleCopyLink = () => {
     if (!roomCodeUpper) return;
     const url = `${window.location.origin}/contest/1v1/lobby/${roomCodeUpper}`;
     navigator.clipboard?.writeText(url).catch(() => {});
-    toast.success('Link room berhasil disalin!');
+    markCopied('link', 'Link room berhasil disalin!');
   };
 
   const handleStartMatch = async () => {
     if (!lobbyData?.challenger) {
       return toast.error('Tunggu lawan bergabung dulu.');
     }
-    if (!socket || !currentUser?.uid) return;
+    if (!currentUser?.uid) return;
 
     setStartingMatch(true);
     try {
@@ -358,55 +982,162 @@ const QuizLobby = () => {
         level: lobbyData.level,
         count: lobbyData.questionCount || 5,
       });
-      socket.emit('start_game_trigger', {
-        roomId: roomCodeUpper,
-        uid: currentUser.uid,
-        questions,
-      });
+
+      if (roomEngine === 'firestore') {
+        await startDuelMatchInFirestore({
+          roomId: roomCodeUpper,
+          hostUid: currentUser.uid,
+          questions,
+        });
+        if (socket?.connected) {
+          socket.emit('duel_clear_buzz', { roomId: roomCodeUpper });
+        }
+        toast.success('Duel dimulai!');
+      } else if (socket) {
+        socket.emit('start_game_trigger', {
+          roomId: roomCodeUpper,
+          uid: currentUser.uid,
+          questions,
+        });
+      }
     } catch (error) {
       setStartingMatch(false);
       toast.error(error?.message || 'Gagal mengambil soal dari Firestore.');
     }
   };
 
-  const handleBuzz = useCallback(() => {
-    if (!socket || !currentUser?.uid || !roomCodeUpper || !match) return;
-    socket.emit('duel_buzz', {
-      roomId: roomCodeUpper,
-      uid: currentUser.uid,
-      questionIndex: match.currentIndex,
-    });
-  }, [socket, currentUser?.uid, roomCodeUpper, match]);
+  // ==================== TOMBOL REBUT SOAL (SUPER CEPAT: SOCKET + FIRESTORE ATOMIC) ====================
+  const handleBuzz = useCallback(async () => {
+    if (!currentUser?.uid || !roomCodeUpper || !match || buzzInFlightRef.current) return;
+    if (match.status !== 'playing' || match.roundPhase !== 'open') return;
+    buzzInFlightRef.current = true;
 
-  const handleSubmitAnswer = useCallback(
-    (answerText) => {
-      if (!socket || !currentUser?.uid || !roomCodeUpper || !match) return;
-      socket.emit('duel_submit_answer', {
+    const myName = currentUser.username || currentUser.name || 'Pemain';
+    const qIndex = match.currentIndex;
+
+    if (roomEngine === 'socket' && socket) {
+      socket.emit('duel_buzz', {
         roomId: roomCodeUpper,
         uid: currentUser.uid,
-        questionIndex: match.currentIndex,
-        answerText,
+        questionIndex: qIndex,
       });
+      buzzInFlightRef.current = false;
+      return;
+    }
+
+    // 1. Cek kecepatan sub-milidetik di Socket.IO terlebih dahulu bila terkoneksi
+    if (socket?.connected) {
+      const fastRes = await new Promise((resolve) => {
+        const timer = window.setTimeout(() => resolve({ won: true, timeout: true }), 450);
+        socket.emit(
+          'duel_buzz_fast',
+          { roomId: roomCodeUpper, uid: currentUser.uid, name: myName, questionIndex: qIndex },
+          (ack) => {
+            window.clearTimeout(timer);
+            resolve(ack || { won: false });
+          }
+        );
+      });
+      if (!fastRes?.won) {
+        buzzInFlightRef.current = false;
+        return;
+      }
+      setFastBuzzWinner({
+        questionIndex: qIndex,
+        winnerUid: currentUser.uid,
+        winnerName: myName,
+      });
+    }
+
+    // 2. Kunci secara atomik di Firestore sebagai sumber kebenaran bersama
+    try {
+      await buzzDuelInFirestore({
+        roomId: roomCodeUpper,
+        uid: currentUser.uid,
+        name: myName,
+        questionIndex: qIndex,
+      });
+    } catch {
+      // Abaikan bila sudah terkunci lebih dulu oleh lawan
+    } finally {
+      buzzInFlightRef.current = false;
+    }
+  }, [socket, currentUser?.uid, currentUser?.username, currentUser?.name, roomCodeUpper, match, roomEngine]);
+
+  const handleSubmitAnswer = useCallback(
+    async (answerText) => {
+      if (!currentUser?.uid || !roomCodeUpper || !match) return;
+
+      if (roomEngine === 'socket' && socket) {
+        socket.emit('duel_submit_answer', {
+          roomId: roomCodeUpper,
+          uid: currentUser.uid,
+          questionIndex: match.currentIndex,
+          answerText,
+        });
+        return;
+      }
+
+      try {
+        const res = await submitDuelAnswerInFirestore({
+          roomId: roomCodeUpper,
+          uid: currentUser.uid,
+          questionIndex: match.currentIndex,
+          answerText,
+        });
+        if (res?.reboundToUid && socket?.connected) {
+          socket.emit('duel_clear_buzz', {
+            roomId: roomCodeUpper,
+            questionIndex: match.currentIndex,
+          });
+          setFastBuzzWinner(null);
+        }
+      } catch {
+        toast.error('Gagal mengirim jawaban, coba lagi.');
+      }
     },
-    [socket, currentUser?.uid, roomCodeUpper, match]
+    [socket, currentUser?.uid, roomCodeUpper, match, roomEngine]
   );
 
-  const handleConfirmExit = () => {
+  const handleLeaveFinished = async (targetPath) => {
+    if (finishDeleteTimerRef.current) {
+      window.clearTimeout(finishDeleteTimerRef.current);
+      finishDeleteTimerRef.current = null;
+    }
+    if (roomEngine === 'firestore' && roomCodeUpper) {
+      await deleteDuelRoomInFirestore(roomCodeUpper);
+    }
+    clearActiveDuelSession(roomCodeUpper);
+    setLobbyData(null);
+    lastHandledCreatedRoomRef.current = '';
+    hasRequestedStatus.current = false;
+    navigate(targetPath);
+  };
+
+  const handleConfirmExit = async () => {
     setShowExitModal(false);
     const isHost = lobbyData?.host?.uid === currentUser?.uid;
-    if (socket && roomCodeUpper) {
+    if (roomEngine === 'firestore' && roomCodeUpper && currentUser?.uid) {
+      if (socket?.connected) {
+        socket.emit('duel_unwatch_room', { roomId: roomCodeUpper, uid: currentUser.uid });
+      }
+      await leaveDuelRoomInFirestore({ roomId: roomCodeUpper, uid: currentUser.uid });
+    } else if (socket && roomCodeUpper) {
       if (isHost) {
         socket.emit('host_leave_room', { roomId: roomCodeUpper });
       } else {
         socket.emit('challenger_leave_room', { roomId: roomCodeUpper });
       }
     }
+    clearActiveDuelSession(roomCodeUpper);
     setLobbyData(null);
+    lastHandledCreatedRoomRef.current = '';
+    hasRequestedStatus.current = false;
     navigate('/contest/1v1');
   };
 
-  const renderAvatar = (player, fallbackChar) => (
-    <div className={styles.avatarBox}>
+  const renderAvatar = (player, fallbackChar, sizeClass = '') => (
+    <div className={`${styles.avatarBox} ${sizeClass}`}>
       {player?.photoURL ? (
         <img src={player.photoURL} alt={player.name || 'Pemain'} />
       ) : (
@@ -435,7 +1166,7 @@ const QuizLobby = () => {
             <FaTrophy aria-hidden="true" />
           </div>
           <h2 className={styles.resultTitle}>
-            {isDraw ? 'Seri!' : didWin ? 'Kamu Menang!' : 'Tetap Semangat!'}
+            {isDraw ? 'Hasil Seri!' : didWin ? 'Kamu Menang!' : 'Tetap Semangat!'}
           </h2>
           {match.forfeitByUid && (
             <p className={styles.resultSubtitle}>
@@ -446,7 +1177,7 @@ const QuizLobby = () => {
           )}
           <div className={styles.finalScoresRow}>
             <div className={styles.finalPlayerCol}>
-              {renderAvatar(host?.uid === myUid ? host : chal, 'K')}
+              {renderAvatar(host?.uid === myUid ? host : chal, 'K', styles.avatarLg)}
               <span className={styles.finalName}>Kamu</span>
               <strong className={styles.finalScore}>{myScore}</strong>
               <span className={styles.finalStat}>
@@ -455,7 +1186,7 @@ const QuizLobby = () => {
             </div>
             <span className={styles.finalVs}>VS</span>
             <div className={styles.finalPlayerCol}>
-              {renderAvatar(opponent, 'L')}
+              {renderAvatar(opponent, 'L', styles.avatarLg)}
               <span className={styles.finalName}>{opponent?.name || 'Lawan'}</span>
               <strong className={styles.finalScore}>{oppScore}</strong>
               <span className={styles.finalStat}>
@@ -467,17 +1198,14 @@ const QuizLobby = () => {
             <button
               type="button"
               className={styles.secondaryBtn}
-              onClick={() => navigate('/dashboard')}
+              onClick={() => handleLeaveFinished('/dashboard')}
             >
               Beranda
             </button>
             <button
               type="button"
               className={styles.primaryBtn}
-              onClick={() => {
-                setLobbyData(null);
-                navigate('/contest/1v1');
-              }}
+              onClick={() => handleLeaveFinished('/contest/1v1')}
             >
               Main Lagi
             </button>
@@ -497,7 +1225,19 @@ const QuizLobby = () => {
     const currentQ = match.currentQuestion;
     const isRebutan = lobbyData.mode === 'rebutan';
     const isPaused = match.status === 'paused';
-    const myBuzz = match.buzzedByUid === myUid;
+    const effectiveBuzzUid =
+      match.roundPhase === 'buzzed'
+        ? match.buzzedByUid
+        : fastBuzzWinner?.questionIndex === match.currentIndex
+          ? fastBuzzWinner.winnerUid
+          : null;
+    const effectiveBuzzName =
+      match.roundPhase === 'buzzed'
+        ? match.buzzedByName
+        : fastBuzzWinner?.questionIndex === match.currentIndex
+          ? fastBuzzWinner.winnerName
+          : null;
+    const myBuzz = effectiveBuzzUid === myUid;
     const alreadyAttempted = match.attemptedUids?.includes(myUid);
     const alreadyAnswered = Boolean(match.answeredUids?.includes(myUid));
 
@@ -512,7 +1252,7 @@ const QuizLobby = () => {
     const oppScore = Number(match.scores?.[opp?.uid] || 0);
     const showInput =
       match.roundPhase !== 'reveal' &&
-      (isRebutan ? match.roundPhase === 'buzzed' && myBuzz : match.roundPhase === 'open' && !alreadyAnswered);
+      (isRebutan ? myBuzz : match.roundPhase === 'open' && !alreadyAnswered);
 
     return (
       <div className={styles.arenaPage}>
@@ -528,9 +1268,9 @@ const QuizLobby = () => {
           </button>
           <div className={styles.arenaProgress}>
             <span>
-              Soal {match.currentIndex + 1}/{match.totalQuestions}
+              Soal {match.currentIndex + 1} / {match.totalQuestions}
             </span>
-            <small>{isRebutan ? 'Rebutan (+10 / -5)' : 'Cepat-Cepatan (+10 / -5)'}</small>
+            <small>{isRebutan ? 'Rebutan · +10 / -5' : 'Cepat-Cepatan · +10 / -5'}</small>
           </div>
           {roundSecondsLeft !== null ? (
             <span className={`${styles.timerChip} ${roundSecondsLeft <= 5 ? styles.timerDanger : ''}`}>
@@ -538,7 +1278,7 @@ const QuizLobby = () => {
             </span>
           ) : (
             <span className={styles.timerChipMuted}>
-              <FaBolt aria-hidden="true" /> Live
+              <FaBolt aria-hidden="true" /> Duel
             </span>
           )}
         </div>
@@ -595,7 +1335,9 @@ const QuizLobby = () => {
                     key={p.uid}
                     className={`${styles.revealRow} ${entry.isCorrect ? styles.revealOk : styles.revealBad}`}
                   >
-                    <span>{p.uid === myUid ? 'Kamu' : p.name}: {entry.answer}</span>
+                    <span>
+                      {p.uid === myUid ? 'Kamu' : p.name}: {entry.answer}
+                    </span>
                     <strong>{entry.delta > 0 ? `+${entry.delta}` : entry.delta}</strong>
                   </div>
                 );
@@ -607,7 +1349,7 @@ const QuizLobby = () => {
         {/* Mode Rebutan: tombol Rebut atau status menunggu */}
         {match.roundPhase !== 'reveal' && isRebutan && !showInput && (
           <div className={styles.buzzZone}>
-            {match.roundPhase === 'open' && !alreadyAttempted ? (
+            {match.roundPhase === 'open' && !effectiveBuzzUid && !alreadyAttempted ? (
               <button
                 type="button"
                 className={styles.buzzButton}
@@ -621,8 +1363,8 @@ const QuizLobby = () => {
               <div className={styles.waitingStrip}>
                 <FaHourglassHalf className={styles.spinIcon} aria-hidden="true" />
                 <span>
-                  {match.buzzedByName
-                    ? `${match.buzzedByName} sedang menjawab...`
+                  {effectiveBuzzName
+                    ? `${effectiveBuzzName} sedang menjawab...`
                     : 'Menunggu ronde berikutnya...'}
                 </span>
               </div>
@@ -642,7 +1384,7 @@ const QuizLobby = () => {
         {showInput && (
           <div className={styles.inputZone}>
             <CustomAnswerInput
-              key={`${match.currentIndex}-${match.buzzedByUid || 'race'}`}
+              key={`${match.currentIndex}-${effectiveBuzzUid || 'race'}`}
               inputType={currentQ?.inputType || 'keyboard'}
               options={currentQ?.options || []}
               disabled={isPaused}
@@ -698,70 +1440,149 @@ const QuizLobby = () => {
   // ==================== 3. LOBBY RUANG TUNGGU ====================
   if (isInsideLobby) {
     const isHost = lobbyData?.host?.uid === currentUser?.uid;
+    const isLoadingLobby = !lobbyData;
+    const SubjectIcon = getSubjectIcon(lobbyData?.subject || selectedSubject);
 
     return (
       <div className={styles.page}>
-        <div className={styles.headerRow}>
-          <button
-            type="button"
-            className={styles.backIconBtn}
-            onClick={() => setShowExitModal(true)}
-            aria-label="Kembali"
-          >
-            <FaArrowLeft aria-hidden="true" />
-          </button>
-          <div>
-            <h1 className={styles.pageTitle}>Ruang Duel 1v1</h1>
-            <p className={styles.pageSubtitle}>
-              {lobbyData?.subjectName || selectedSubject} · {lobbyData?.levelLabel || 'Semua'} ·{' '}
-              {lobbyData?.mode === 'rebutan' ? 'Rebutan' : 'Cepat-Cepatan'} · {lobbyData?.questionCount || 5} Soal
-            </p>
+        {/* Header Arena */}
+        <div className={styles.lobbyHero}>
+          <div className={styles.heroGlow} aria-hidden="true" />
+          <div className={styles.heroTopRow}>
+            <button
+              type="button"
+              className={styles.heroBackBtn}
+              onClick={() => setShowExitModal(true)}
+              aria-label="Kembali"
+            >
+              <FaArrowLeft aria-hidden="true" />
+            </button>
+            <div className={styles.heroTitleWrap}>
+              <h1 className={styles.heroTitle}>Ruang Duel 1v1</h1>
+              <p className={styles.heroSubtitle}>
+                {isLoadingLobby
+                  ? 'Menyinkronkan ruang pertandingan...'
+                  : 'Ajak temanmu masuk untuk segera bertanding'}
+              </p>
+            </div>
+          </div>
+
+          {/* Info aturan duel ringkas */}
+          <div className={styles.ruleStrip}>
+            <span className={styles.ruleItem}>
+              <SubjectIcon aria-hidden="true" /> {lobbyData?.subjectName || selectedSubjectMeta?.name}
+            </span>
+            <span className={styles.ruleDot} aria-hidden="true" />
+            <span className={styles.ruleItem}>
+              {getCleanLevelLabel(lobbyData?.level || selectedLevel)}
+            </span>
+            <span className={styles.ruleDot} aria-hidden="true" />
+            <span className={styles.ruleItem}>
+              {lobbyData?.mode === 'cepat' ? 'Cepat-Cepatan' : 'Rebutan Soal'}
+            </span>
+            <span className={styles.ruleDot} aria-hidden="true" />
+            <span className={styles.ruleItem}>{lobbyData?.questionCount || questionCount} Soal</span>
           </div>
         </div>
 
-        <button type="button" className={styles.codeCard} onClick={handleCopyLink}>
-          <span className={styles.codeLabel}>KODE ROOM</span>
-          <div className={styles.codeRow}>
+        {/* Tiket Kode Room */}
+        <div className={styles.codeTicket}>
+          <div className={styles.codeTicketLeft}>
+            <span className={styles.codeLabel}>KODE ROOM DUEL</span>
             <strong className={styles.codeText}>{roomCodeUpper}</strong>
-            <FaCopy aria-hidden="true" />
           </div>
-          <span className={styles.codeHint}>Ketuk untuk menyalin link undangan</span>
-        </button>
+          <div className={styles.codeActions}>
+            <button
+              type="button"
+              className={`${styles.copyActionBtn} ${copiedType === 'code' ? styles.copyActionDone : ''}`}
+              onClick={handleCopyCode}
+            >
+              {copiedType === 'code' ? <FaCheck aria-hidden="true" /> : <FaCopy aria-hidden="true" />}
+              <span>{copiedType === 'code' ? 'Tersalin' : 'Kode'}</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.copyActionBtn} ${styles.copyActionPrimary} ${copiedType === 'link' ? styles.copyActionDone : ''}`}
+              onClick={handleCopyLink}
+            >
+              {copiedType === 'link' ? <FaCheck aria-hidden="true" /> : <FaLink aria-hidden="true" />}
+              <span>{copiedType === 'link' ? 'Tersalin' : 'Link'}</span>
+            </button>
+          </div>
+        </div>
 
-        <div className={styles.vsCard}>
+        {/* Panggung VS Arena */}
+        <div className={styles.vsStage}>
+          <div className={styles.vsStageGlowLeft} aria-hidden="true" />
+          <div className={styles.vsStageGlowRight} aria-hidden="true" />
+
           <div className={styles.vsSlot}>
-            {renderAvatar(lobbyData?.host, 'H')}
-            <span className={styles.slotRole}>HOST</span>
-            <strong className={styles.slotName}>{lobbyData?.host?.name || 'Memuat...'}</strong>
+            <div className={styles.avatarRingHost}>
+              {renderAvatar(lobbyData?.host, 'H', styles.avatarXl)}
+            </div>
+            <span className={styles.slotRoleHost}>
+              <FaCrown aria-hidden="true" /> HOST
+            </span>
+            <strong className={styles.slotNameLight}>
+              {lobbyData?.host?.name || 'Memuat...'}
+            </strong>
+            <span className={styles.slotReadyTag}>Siap bertanding</span>
           </div>
-          <div className={styles.vsBadge}>VS</div>
+
+          <div className={styles.vsCenterCol}>
+            <span className={styles.vsLine} aria-hidden="true" />
+            <div className={styles.vsEmblem}>VS</div>
+            <span className={styles.vsLine} aria-hidden="true" />
+          </div>
+
           <div className={styles.vsSlot}>
             {lobbyData?.challenger ? (
               <>
-                {renderAvatar(lobbyData.challenger, 'L')}
-                <span className={styles.slotRole}>LAWAN</span>
-                <strong className={styles.slotName}>{lobbyData.challenger.name}</strong>
+                <div className={styles.avatarRingChallenger}>
+                  {renderAvatar(lobbyData.challenger, 'L', styles.avatarXl)}
+                </div>
+                <span className={styles.slotRoleChal}>
+                  <FaBolt aria-hidden="true" /> LAWAN
+                </span>
+                <strong className={styles.slotNameLight}>{lobbyData.challenger.name}</strong>
+                <span className={styles.slotReadyTag}>Sudah bergabung</span>
               </>
             ) : (
-              <div className={styles.emptySlot}>
-                <FaHourglassHalf className={styles.spinIcon} aria-hidden="true" />
-                <span>Menunggu lawan...</span>
-              </div>
+              <>
+                <div className={styles.radarWaitWrap}>
+                  <span className={styles.radarRing} aria-hidden="true" />
+                  <span className={`${styles.radarRing} ${styles.radarRingDelay}`} aria-hidden="true" />
+                  <div className={styles.emptyAvatarCircle}>
+                    <FaHourglassHalf className={styles.spinIcon} aria-hidden="true" />
+                  </div>
+                </div>
+                <span className={styles.slotRoleWait}>SLOT LAWAN</span>
+                <strong className={styles.slotNameWait}>Menunggu lawan...</strong>
+                <span className={styles.slotHintWait}>Undang teman di bawah</span>
+              </>
             )}
           </div>
         </div>
 
-        {/* Daftar teman saling follow yang sedang ONLINE untuk diundang langsung */}
+        {/* Panel Daftar Teman Mutual Online */}
         {isHost && !lobbyData?.challenger && (
           <div className={styles.invitePanel}>
             <div className={styles.inviteHeader}>
-              <FaUserPlus aria-hidden="true" />
-              <h3>Undang Teman Online</h3>
+              <div className={styles.inviteHeaderIcon}>
+                <FaUserPlus aria-hidden="true" />
+              </div>
+              <div>
+                <h3>Undang Teman Online</h3>
+                <p>Hanya teman yang saling follow dan sedang aktif</p>
+              </div>
             </div>
             {onlineMutualFriends.length === 0 ? (
-              <p className={styles.inviteEmpty}>
-                Belum ada teman saling follow yang sedang online. Bagikan kode room di atas!
-              </p>
+              <div className={styles.inviteEmptyBox}>
+                <p>
+                  Belum ada teman mutual yang sedang online saat ini. Kamu tetap bisa membagikan{' '}
+                  <strong>kode room</strong> atau <strong>link</strong> di atas!
+                </p>
+              </div>
             ) : (
               <div className={styles.inviteList}>
                 {onlineMutualFriends.map((friend) => {
@@ -783,12 +1604,12 @@ const QuizLobby = () => {
                         ) : inv?.status === 'sent' ? (
                           <span className={styles.sentLabel}>Undangan terkirim</span>
                         ) : (
-                          <span className={styles.onlineLabel}>Online</span>
+                          <span className={styles.onlineLabel}>Sedang online</span>
                         )}
                       </div>
                       <button
                         type="button"
-                        className={styles.inviteBtn}
+                        className={`${styles.inviteBtn} ${inv?.status === 'sent' ? styles.inviteBtnSent : ''}`}
                         onClick={() => handleInviteFriend(friend)}
                       >
                         {inv?.status === 'sent' ? 'Kirim Ulang' : 'Undang'}
@@ -801,21 +1622,38 @@ const QuizLobby = () => {
           </div>
         )}
 
+        {/* Info singkat sistem fair-play */}
+        <div className={styles.fairPlayNote}>
+          <FaShieldHalved aria-hidden="true" />
+          <span>Auto-pause real-time aktif jika salah satu pemain lag atau keluar tab.</span>
+        </div>
+
+        {/* Tombol Mulai Duel */}
         <div className={styles.lobbyBottomAction}>
           {isHost ? (
             <button
               type="button"
-              className={styles.primaryBtn}
+              className={styles.primaryCtaBtn}
               disabled={!lobbyData?.challenger || startingMatch}
               onClick={handleStartMatch}
             >
-              <FaGamepad aria-hidden="true" />
-              <span>{startingMatch ? 'Menyiapkan Soal...' : 'Mulai Duel'}</span>
+              {startingMatch ? (
+                <FaSpinner className={styles.spinFast} aria-hidden="true" />
+              ) : (
+                <FaGamepad aria-hidden="true" />
+              )}
+              <span>
+                {startingMatch
+                  ? 'Menyiapkan Soal...'
+                  : lobbyData?.challenger
+                    ? 'Mulai Duel Sekarang!'
+                    : 'Menunggu Lawan Bergabung'}
+              </span>
             </button>
           ) : (
             <div className={styles.waitingStrip}>
               <FaHourglassHalf className={styles.spinIcon} aria-hidden="true" />
-              <span>Menunggu Host memulai duel...</span>
+              <span>Kamu siap! Menunggu Host memulai duel...</span>
             </div>
           )}
         </div>
@@ -825,7 +1663,7 @@ const QuizLobby = () => {
           title="Keluar dari Lobby?"
           message={
             isHost
-              ? 'Room akan dihapus jika Host keluar dari lobby.'
+              ? 'Room akan dihapus otomatis jika Host keluar dari lobby.'
               : 'Apakah kamu yakin ingin meninggalkan lobby duel?'
           }
           confirmLabel="Ya, Keluar"
@@ -840,18 +1678,32 @@ const QuizLobby = () => {
   // ==================== 4. MENU UTAMA DUEL 1V1 (CREATE & JOIN SAJA) ====================
   return (
     <div className={styles.page}>
-      <div className={styles.headerRow}>
-        <button
-          type="button"
-          className={styles.backIconBtn}
-          onClick={() => navigate('/dashboard')}
-          aria-label="Kembali ke beranda"
-        >
-          <FaArrowLeft aria-hidden="true" />
-        </button>
-        <div>
-          <h1 className={styles.pageTitle}>Duel 1v1</h1>
-          <p className={styles.pageSubtitle}>Buat pertandingan baru atau gabung dengan kode</p>
+      {/* Hero Banner Duel 1v1 */}
+      <div className={styles.menuHero}>
+        <div className={styles.heroGlow} aria-hidden="true" />
+        <div className={styles.heroTopRow}>
+          <button
+            type="button"
+            className={styles.heroBackBtn}
+            onClick={() => navigate('/dashboard')}
+            aria-label="Kembali ke beranda"
+          >
+            <FaArrowLeft aria-hidden="true" />
+          </button>
+          <div className={styles.heroTitleWrap}>
+            <h1 className={styles.heroTitle}>Duel 1v1</h1>
+            <p className={styles.heroSubtitle}>Tantang teman adu cepat & tepat real-time</p>
+          </div>
+          <div className={styles.heroIconTile} aria-hidden="true">
+            <FaTrophy />
+          </div>
+        </div>
+        <div className={styles.heroMiniRules}>
+          <span>Benar +10</span>
+          <span className={styles.ruleDot} aria-hidden="true" />
+          <span>Salah -5</span>
+          <span className={styles.ruleDot} aria-hidden="true" />
+          <span>Input Kustom</span>
         </div>
       </div>
 
@@ -864,7 +1716,8 @@ const QuizLobby = () => {
           className={`${styles.menuTabBtn} ${menuTab === 'create' ? styles.menuTabActive : ''}`}
           onClick={() => setMenuTab('create')}
         >
-          Create Match
+          <FaGamepad aria-hidden="true" />
+          <span>Create Match</span>
         </button>
         <button
           type="button"
@@ -873,106 +1726,153 @@ const QuizLobby = () => {
           className={`${styles.menuTabBtn} ${menuTab === 'join' ? styles.menuTabActive : ''}`}
           onClick={() => setMenuTab('join')}
         >
-          Join Match
+          <FaRightToBracket aria-hidden="true" />
+          <span>Join Match</span>
         </button>
       </div>
 
       {menuTab === 'create' ? (
         <div className={styles.panelCard}>
+          {/* 1. Kategori Jalur Belajar */}
           <div className={styles.formField}>
-            <label htmlFor="duel-level" className={styles.fieldLabel}>
-              Kategori Jalur Belajar
-            </label>
-            <select
-              id="duel-level"
-              className={styles.selectInput}
-              value={selectedLevel}
-              onChange={(e) => setSelectedLevel(e.target.value)}
-            >
-              {ADMIN_LEVEL_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className={styles.formField}>
-            <label htmlFor="duel-subject" className={styles.fieldLabel}>
-              Mata Pelajaran
-            </label>
-            <select
-              id="duel-subject"
-              className={styles.selectInput}
-              value={selectedSubject}
-              onChange={(e) => setSelectedSubject(e.target.value)}
-            >
-              {subjectsList.map((sub) => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.id} — {sub.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className={styles.formField}>
-            <span className={styles.fieldLabel}>Jumlah Soal (5 – 10)</span>
-            <div className={styles.stepperRow}>
-              <button
-                type="button"
-                className={styles.stepperBtn}
-                disabled={questionCount <= QUESTION_COUNT_MIN}
-                onClick={() => setQuestionCount((c) => Math.max(QUESTION_COUNT_MIN, c - 1))}
-                aria-label="Kurangi jumlah soal"
-              >
-                <FaMinus aria-hidden="true" />
-              </button>
-              <strong className={styles.stepperValue}>{questionCount} Soal</strong>
-              <button
-                type="button"
-                className={styles.stepperBtn}
-                disabled={questionCount >= QUESTION_COUNT_MAX}
-                onClick={() => setQuestionCount((c) => Math.min(QUESTION_COUNT_MAX, c + 1))}
-                aria-label="Tambah jumlah soal"
-              >
-                <FaPlus aria-hidden="true" />
-              </button>
+            <span className={styles.fieldLabel}>1. Kategori Soal</span>
+            <div className={styles.levelGrid}>
+              {DUEL_LEVEL_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const active = selectedLevel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`${styles.levelCard} ${active ? styles.levelCardActive : ''}`}
+                    onClick={() => setSelectedLevel(opt.id)}
+                  >
+                    <span className={styles.levelIconBox} aria-hidden="true">
+                      <Icon />
+                    </span>
+                    <div className={styles.levelTextCol}>
+                      <strong>{opt.label}</strong>
+                      <span>{opt.desc}</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
+          {/* 2. Mata Pelajaran */}
           <div className={styles.formField}>
-            <span className={styles.fieldLabel}>Sistem Permainan</span>
+            <span className={styles.fieldLabel}>2. Mata Pelajaran</span>
+            <div className={styles.subjectGrid}>
+              {subjectsList.map((sub) => {
+                const Icon = getSubjectIcon(sub.id);
+                const active = selectedSubject === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    className={`${styles.subjectCard} ${active ? styles.subjectCardActive : ''}`}
+                    onClick={() => setSelectedSubject(sub.id)}
+                  >
+                    <span className={styles.subjectIcon} aria-hidden="true">
+                      <Icon />
+                    </span>
+                    <strong className={styles.subjectCode}>{sub.id}</strong>
+                    <span className={styles.subjectName}>{sub.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Jumlah Soal (5 - 10) */}
+          <div className={styles.formField}>
+            <div className={styles.fieldLabelRow}>
+              <span className={styles.fieldLabel}>3. Jumlah Soal</span>
+              <span className={styles.fieldValueHint}>{questionCount} Soal</span>
+            </div>
+            <div className={styles.countGrid}>
+              {QUESTION_COUNT_OPTIONS.map((num) => (
+                <button
+                  key={num}
+                  type="button"
+                  className={`${styles.countBtn} ${questionCount === num ? styles.countBtnActive : ''}`}
+                  onClick={() => setQuestionCount(num)}
+                >
+                  {num}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 4. Sistem Permainan */}
+          <div className={styles.formField}>
+            <span className={styles.fieldLabel}>4. Sistem Permainan</span>
             <div className={styles.modeGrid}>
               <button
                 type="button"
                 className={`${styles.modeCard} ${selectedMode === 'rebutan' ? styles.modeCardActive : ''}`}
                 onClick={() => setSelectedMode('rebutan')}
               >
+                <div className={styles.modeTop}>
+                  <span className={styles.modeIconBox} aria-hidden="true">
+                    <FaBolt />
+                  </span>
+                  <span className={styles.modeScoreTag}>+10 / -5</span>
+                </div>
                 <strong>Rebutan Soal</strong>
-                <span>Siapa cepat klik tombol, langsung jawab (+10 / -5)</span>
+                <span>Siapa cepat klik tombol langsung jawab</span>
               </button>
               <button
                 type="button"
                 className={`${styles.modeCard} ${selectedMode === 'cepat' ? styles.modeCardActive : ''}`}
                 onClick={() => setSelectedMode('cepat')}
               >
+                <div className={styles.modeTop}>
+                  <span className={styles.modeIconBox} aria-hidden="true">
+                    <FaStopwatch />
+                  </span>
+                  <span className={styles.modeScoreTag}>+10 / -5</span>
+                </div>
                 <strong>Cepat-Cepatan</strong>
-                <span>Jawab barengan, poin tertinggi menang (+10 / -5)</span>
+                <span>Jawab barengan, poin tertinggi menang</span>
               </button>
             </div>
           </div>
 
-          <button type="button" className={styles.primaryBtn} onClick={handleCreateRoom}>
-            <FaGamepad aria-hidden="true" />
-            <span>Buat Match</span>
+          {/* Ringkasan sebelum buat room */}
+          <div className={styles.summaryBar}>
+            <span>
+              <strong>{selectedSubjectMeta?.name}</strong> · {getCleanLevelLabel(selectedLevel)} ·{' '}
+              {questionCount} Soal · {selectedMode === 'rebutan' ? 'Rebutan' : 'Cepat-Cepatan'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className={styles.primaryCtaBtn}
+            disabled={creatingRoom}
+            onClick={handleCreateRoom}
+          >
+            {creatingRoom ? (
+              <FaSpinner className={styles.spinFast} aria-hidden="true" />
+            ) : (
+              <FaGamepad aria-hidden="true" />
+            )}
+            <span>{creatingRoom ? 'Membuat Room Duel...' : 'Buat Match Sekarang'}</span>
           </button>
         </div>
       ) : (
         <div className={styles.panelCard}>
-          <div className={styles.formField}>
-            <label htmlFor="duel-join-code" className={styles.fieldLabel}>
-              Kode Room (6 Karakter)
-            </label>
+          <div className={styles.joinIntro}>
+            <div className={styles.joinIconCircle} aria-hidden="true">
+              <FaBolt />
+            </div>
+            <h3>Masukkan Kode Room</h3>
+            <p>Minta 6 karakter kode room dari teman yang membuat pertandingan</p>
+          </div>
+
+          <div className={styles.codeInputWrap}>
             <input
               id="duel-join-code"
               type="text"
@@ -980,17 +1880,38 @@ const QuizLobby = () => {
               placeholder="ABC123"
               maxLength={6}
               value={inputRoomCode}
-              onChange={(e) => setInputRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+              onChange={(e) =>
+                setInputRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && inputRoomCode.trim().length >= 4) {
+                  handleJoinRoom();
+                }
+              }}
             />
+            <button
+              type="button"
+              className={styles.pasteBtn}
+              onClick={handlePasteRoomCode}
+              aria-label="Tempel kode room"
+              title="Tempel dari clipboard"
+            >
+              <FaPaste aria-hidden="true" />
+            </button>
           </div>
+
           <button
             type="button"
-            className={styles.primaryBtn}
-            disabled={inputRoomCode.trim().length < 4}
+            className={styles.primaryCtaBtn}
+            disabled={inputRoomCode.trim().length < 4 || joiningRoom}
             onClick={handleJoinRoom}
           >
-            <FaBolt aria-hidden="true" />
-            <span>Gabung Match</span>
+            {joiningRoom ? (
+              <FaSpinner className={styles.spinFast} aria-hidden="true" />
+            ) : (
+              <FaRightToBracket aria-hidden="true" />
+            )}
+            <span>{joiningRoom ? 'Bergabung...' : 'Gabung Match'}</span>
           </button>
         </div>
       )}

@@ -36,6 +36,8 @@ const io = new Server(server, {
 const activeLobbies = {};
 const activeGroupLobbies = {};
 const onlineUsers = {};
+// Pemantau ringan berbasis Socket.IO untuk room Duel 1v1 yang disimpan di Firestore
+const duelWatchers = {};
 
 const DUEL_POINTS_CORRECT = 10;
 const DUEL_POINTS_WRONG = 5;
@@ -323,6 +325,59 @@ setInterval(() => {
             }
         }
     });
+
+    // Pemantau presence real-time untuk room Duel 1v1 yang disimpan di Firestore
+    Object.entries(duelWatchers).forEach(([roomId, watcher]) => {
+        const players = Object.values(watcher.players || {});
+        if (players.length === 0) {
+            delete duelWatchers[roomId];
+            return;
+        }
+        // Bersihkan room watcher yang idle > 15 menit
+        if (players.every((p) => now - p.lastPingAt > 15 * 60 * 1000)) {
+            delete duelWatchers[roomId];
+            return;
+        }
+        if (!watcher.playing || players.length < 2) return;
+
+        let problemPlayer = null;
+        let problemReason = 'lag';
+
+        for (const p of players) {
+            if (!p.connected) {
+                problemPlayer = p;
+                problemReason = 'disconnected';
+                break;
+            }
+            if (!p.visible) {
+                problemPlayer = p;
+                problemReason = 'afk';
+                break;
+            }
+            if (now - p.lastPingAt > DUEL_HEARTBEAT_TIMEOUT_MS) {
+                problemPlayer = p;
+                problemReason = 'lag';
+                break;
+            }
+        }
+
+        if (problemPlayer) {
+            if (!watcher.pausedByUid || watcher.pausedByUid !== problemPlayer.uid || watcher.pauseReason !== problemReason) {
+                watcher.pausedByUid = problemPlayer.uid;
+                watcher.pauseReason = problemReason;
+                io.to(`duel:${roomId}`).emit('duel_pause_broadcast', {
+                    roomId,
+                    pausedByUid: problemPlayer.uid,
+                    pausedByName: problemPlayer.name || 'Pemain',
+                    pauseReason: problemReason,
+                });
+            }
+        } else if (watcher.pausedByUid) {
+            watcher.pausedByUid = null;
+            watcher.pauseReason = null;
+            io.to(`duel:${roomId}`).emit('duel_resume_broadcast', { roomId });
+        }
+    });
 }, 1000);
 
 io.on('connection', (socket) => {
@@ -387,7 +442,7 @@ io.on('connection', (socket) => {
     });
 
     // EVENT 1: Pembuatan Room Duel 1v1 Baru oleh Host (dengan kategori, mapel, mode, jumlah soal)
-    socket.on('create_room', (payload = {}) => {
+    socket.on('create_room', (payload = {}, ack) => {
         const {
             uid,
             name,
@@ -398,28 +453,67 @@ io.on('connection', (socket) => {
             levelLabel,
             mode,
             questionCount,
-        } = payload;
-        if (!uid) return;
-        const roomId = generateRoomId();
+        } = payload || {};
+        if (!uid) {
+            if (typeof ack === 'function') {
+                ack({ ok: false, message: 'Sesi pengguna tidak valid. Silakan login ulang.' });
+            }
+            return;
+        }
+
+        let roomId = generateRoomId();
+        let guard = 0;
+        while (activeLobbies[roomId] && guard < 20) {
+            roomId = generateRoomId();
+            guard += 1;
+        }
+
         const safeMode = mode === 'cepat' ? 'cepat' : 'rebutan';
         const safeCount = Math.max(5, Math.min(10, Math.floor(Number(questionCount) || 5)));
+        const safeLevel = String(level || 'semua').trim().toLowerCase();
+        const defaultLevelLabels = {
+            semua: 'Semua Jalur',
+            fondasi: 'Fondasi',
+            eksplorasi: 'Eksplorasi',
+            masteri: 'Masteri',
+        };
+        const safeLevelLabel = String(
+            levelLabel || defaultLevelLabels[safeLevel] || 'Semua Jalur'
+        ).trim().slice(0, 40);
+
+        socket.uid = uid;
+        if (!onlineUsers[uid]) {
+            onlineUsers[uid] = socket.id;
+            io.emit('list_online_users', Object.keys(onlineUsers));
+        }
 
         activeLobbies[roomId] = {
             roomId,
             status: 'waiting',
             subject: String(subject || 'MTK').trim().toUpperCase(),
             subjectName: String(subjectName || subject || 'Matematika').trim().slice(0, 60),
-            level: String(level || 'semua').trim().toLowerCase(),
-            levelLabel: String(levelLabel || 'Semua Jalur').trim().slice(0, 40),
+            level: safeLevel,
+            levelLabel: safeLevelLabel,
             mode: safeMode,
             questionCount: safeCount,
-            host: { socketId: socket.id, uid, name: name || 'Host', photoURL: photoURL || '', isReady: true },
+            host: {
+                socketId: socket.id,
+                uid,
+                name: String(name || 'Host').trim().slice(0, 40),
+                photoURL: String(photoURL || ''),
+                isReady: true,
+            },
             challenger: null,
             match: null,
+            createdAt: Date.now(),
         };
 
+        const publicLobby = serializeLobbyPublic(activeLobbies[roomId]);
         socket.join(roomId);
-        socket.emit('room_created', { roomId, lobby: serializeLobbyPublic(activeLobbies[roomId]) });
+        socket.emit('room_created', { roomId, lobby: publicLobby });
+        if (typeof ack === 'function') {
+            ack({ ok: true, roomId, lobby: publicLobby });
+        }
         console.log(`[SOCKET] Room ${roomId} [${safeMode}/${safeCount}] dibuat oleh ${name}`);
     });
 
@@ -481,15 +575,22 @@ io.on('connection', (socket) => {
     });
 
     // EVENT 2: Challenger Masuk Lewat Klik Tombol Gabung / Kode Manual / Terima Undangan
-    socket.on('join_room', ({ roomId, uid, name, photoURL }) => {
-        if (!roomId || !uid) return;
+    socket.on('join_room', ({ roomId, uid, name, photoURL } = {}, ack) => {
+        if (!roomId || !uid) {
+            const msg = 'Kode room atau akun tidak valid.';
+            if (typeof ack === 'function') ack({ ok: false, message: msg });
+            return socket.emit('join_error', { message: msg });
+        }
         const cleanRoomId = String(roomId).trim().toUpperCase();
         const lobby = activeLobbies[cleanRoomId];
 
         if (!lobby) {
-            return socket.emit('join_error', { message: 'Kode room tidak valid atau sudah kedaluwarsa!' });
+            const msg = 'Kode room tidak valid atau sudah kedaluwarsa!';
+            if (typeof ack === 'function') ack({ ok: false, message: msg });
+            return socket.emit('join_error', { message: msg });
         }
 
+        socket.uid = uid;
         if (lobby.host.uid === uid) {
             lobby.host.socketId = socket.id;
             if (lobby.match?.playerHealth?.[uid]) {
@@ -498,11 +599,16 @@ io.on('connection', (socket) => {
                 lobby.match.playerHealth[uid].lastHeartbeatAt = Date.now();
             }
             socket.join(cleanRoomId);
-            return io.to(cleanRoomId).emit('room_updated', serializeLobbyPublic(lobby));
+            const publicLobby = serializeLobbyPublic(lobby);
+            io.to(cleanRoomId).emit('room_updated', publicLobby);
+            if (typeof ack === 'function') ack({ ok: true, roomId: cleanRoomId, lobby: publicLobby });
+            return;
         }
 
         if (lobby.challenger && lobby.challenger.uid !== uid) {
-            return socket.emit('join_error', { message: 'Maaf, slot pertandingan sudah penuh!' });
+            const msg = 'Maaf, slot pertandingan sudah penuh!';
+            if (typeof ack === 'function') ack({ ok: false, message: msg });
+            return socket.emit('join_error', { message: msg });
         }
 
         if (!lobby.challenger) {
@@ -521,7 +627,9 @@ io.on('connection', (socket) => {
         }
 
         socket.join(cleanRoomId);
-        io.to(cleanRoomId).emit('room_updated', serializeLobbyPublic(lobby));
+        const publicLobby = serializeLobbyPublic(lobby);
+        io.to(cleanRoomId).emit('room_updated', publicLobby);
+        if (typeof ack === 'function') ack({ ok: true, roomId: cleanRoomId, lobby: publicLobby });
     });
 
     // EVENT 3: Sinkronisasi Otomatis Via URL Lobby / Share Link
@@ -944,6 +1052,124 @@ io.on('connection', (socket) => {
         });
     });
 
+    // Pemantau ultra-cepat & penentu siapa tercepat klik REBUT SOAL untuk room Firestore
+    socket.on('duel_watch_room', ({ roomId, uid, name, role, playing = false } = {}) => {
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        if (!duelWatchers[cleanRoomId]) {
+            duelWatchers[cleanRoomId] = {
+                players: {},
+                buzzLocks: {},
+                playing: Boolean(playing),
+                pausedByUid: null,
+                pauseReason: null,
+            };
+        }
+        const watcher = duelWatchers[cleanRoomId];
+        watcher.playing = Boolean(playing);
+        watcher.players[uid] = {
+            socketId: socket.id,
+            uid,
+            name: String(name || 'Pemain').slice(0, 40),
+            role: role === 'host' ? 'host' : 'challenger',
+            connected: true,
+            visible: true,
+            lastPingAt: Date.now(),
+        };
+        socket.uid = uid;
+        socket.join(`duel:${cleanRoomId}`);
+    });
+
+    socket.on('duel_unwatch_room', ({ roomId, uid } = {}) => {
+        if (!roomId) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        socket.leave(`duel:${cleanRoomId}`);
+        const watcher = duelWatchers[cleanRoomId];
+        if (!watcher) return;
+        if (uid && watcher.players[uid]) {
+            delete watcher.players[uid];
+        }
+        if (Object.keys(watcher.players).length === 0) {
+            delete duelWatchers[cleanRoomId];
+        }
+    });
+
+    socket.on('duel_presence_ping', ({ roomId, uid, name, visible = true, playing = true } = {}) => {
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        if (!duelWatchers[cleanRoomId]) {
+            duelWatchers[cleanRoomId] = {
+                players: {},
+                buzzLocks: {},
+                playing: Boolean(playing),
+                pausedByUid: null,
+                pauseReason: null,
+            };
+        }
+        const watcher = duelWatchers[cleanRoomId];
+        watcher.playing = Boolean(playing);
+        const existing = watcher.players[uid] || {};
+        watcher.players[uid] = {
+            ...existing,
+            socketId: socket.id,
+            uid,
+            name: String(name || existing.name || 'Pemain').slice(0, 40),
+            connected: true,
+            visible: Boolean(visible),
+            lastPingAt: Date.now(),
+        };
+        socket.join(`duel:${cleanRoomId}`);
+    });
+
+    // Arbitrase buzzer sub-milidetik: siapa paling cepat sampai di server langsung mengunci soal
+    socket.on('duel_buzz_fast', ({ roomId, uid, name, questionIndex } = {}, ack) => {
+        if (!roomId || !uid) {
+            if (typeof ack === 'function') ack({ won: false });
+            return;
+        }
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const qKey = String(Number(questionIndex) || 0);
+        if (!duelWatchers[cleanRoomId]) {
+            duelWatchers[cleanRoomId] = {
+                players: {},
+                buzzLocks: {},
+                playing: true,
+                pausedByUid: null,
+                pauseReason: null,
+            };
+        }
+        const watcher = duelWatchers[cleanRoomId];
+        const existingWinner = watcher.buzzLocks[qKey];
+        if (existingWinner) {
+            if (typeof ack === 'function') {
+                ack({ won: existingWinner.winnerUid === uid, winnerUid: existingWinner.winnerUid });
+            }
+            return;
+        }
+        const payload = {
+            roomId: cleanRoomId,
+            questionIndex: Number(questionIndex) || 0,
+            winnerUid: uid,
+            winnerName: String(name || 'Pemain').slice(0, 40),
+            serverTs: Date.now(),
+        };
+        watcher.buzzLocks[qKey] = payload;
+        io.to(`duel:${cleanRoomId}`).emit('duel_buzz_winner', payload);
+        if (typeof ack === 'function') ack({ won: true, winnerUid: uid });
+    });
+
+    socket.on('duel_clear_buzz', ({ roomId, questionIndex } = {}) => {
+        if (!roomId) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const watcher = duelWatchers[cleanRoomId];
+        if (!watcher) return;
+        if (questionIndex !== undefined && questionIndex !== null) {
+            delete watcher.buzzLocks[String(Number(questionIndex) || 0)];
+        } else {
+            watcher.buzzLocks = {};
+        }
+    });
+
     // EVENT 4: Putus Koneksi -> langsung tandai offline & pause duel jika sedang bermain
     socket.on('disconnect', () => {
         if (socket.uid && onlineUsers[socket.uid] === socket.id) {
@@ -951,6 +1177,32 @@ io.on('connection', (socket) => {
             io.emit('list_online_users', Object.keys(onlineUsers));
             console.log(`[CHAT] User ${socket.uid} putus koneksi (OFFLINE).`);
         }
+
+        // Tandai disconnect instan di pemantau room Firestore
+        Object.entries(duelWatchers).forEach(([roomId, watcher]) => {
+            Object.values(watcher.players || {}).forEach((p) => {
+                if (p.socketId === socket.id) {
+                    p.connected = false;
+                    if (watcher.playing) {
+                        watcher.pausedByUid = p.uid;
+                        watcher.pauseReason = 'disconnected';
+                        io.to(`duel:${roomId}`).emit('duel_pause_broadcast', {
+                            roomId,
+                            pausedByUid: p.uid,
+                            pausedByName: p.name || 'Pemain',
+                            pauseReason: 'disconnected',
+                        });
+                    } else {
+                        io.to(`duel:${roomId}`).emit('duel_watcher_left', {
+                            roomId,
+                            uid: p.uid,
+                            role: p.role,
+                            name: p.name || 'Pemain',
+                        });
+                    }
+                }
+            });
+        });
 
         Object.values(activeLobbies).forEach((lobby) => {
             if (!lobby || !lobby.match) return;

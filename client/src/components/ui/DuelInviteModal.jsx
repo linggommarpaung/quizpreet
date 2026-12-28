@@ -1,11 +1,17 @@
 // client/src/components/ui/DuelInviteModal.jsx
 // Pop-up card undangan duel 1v1 real-time (ringkas, tombol Terima & Tolak + 5 alasan penolakan).
+// Mendengarkan Socket.IO dan Firestore `duelInvites` sekaligus agar undangan tetap masuk cepat.
 
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaBolt, FaCheck, FaXmark, FaCircleUser } from 'react-icons/fa6';
 import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
+import {
+  clearDuelInviteInFirestore,
+  recordDuelInviteDeclineInFirestore,
+  subscribeDuelInvites,
+} from '../../services/duelRoomService';
 import styles from './DuelInviteModal.module.css';
 
 const DECLINE_REASONS = [
@@ -24,6 +30,7 @@ const DuelInviteModal = () => {
   const [invite, setInvite] = useState(null);
   const [showReasons, setShowReasons] = useState(false);
 
+  // Listener Socket.IO real-time
   useEffect(() => {
     if (!socket || !currentUser?.uid) return undefined;
 
@@ -46,24 +53,51 @@ const DuelInviteModal = () => {
     };
   }, [socket, currentUser?.uid]);
 
+  // Listener Firestore backup agar undangan tetap muncul meski socket baru reconnect
+  useEffect(() => {
+    if (!currentUser?.uid) return undefined;
+    const unsub = subscribeDuelInvites(currentUser.uid, (items) => {
+      if (!items.length) return;
+      const latest = items[0];
+      if (!latest?.roomId || latest.senderUid === currentUser.uid) return;
+      setInvite((prev) => {
+        if (prev && prev.roomId === latest.roomId) return prev;
+        setShowReasons(false);
+        return latest;
+      });
+    });
+    return () => unsub();
+  }, [currentUser?.uid]);
+
   if (!invite) return null;
 
   const handleAccept = () => {
     const roomId = String(invite.roomId).toUpperCase();
+    clearDuelInviteInFirestore(currentUser?.uid, roomId);
     setInvite(null);
     setShowReasons(false);
     navigate(`/contest/1v1/lobby/${roomId}`);
   };
 
   const handleDeclineWithReason = (reason) => {
+    const roomId = String(invite.roomId || '').toUpperCase();
     if (socket && currentUser?.uid) {
       socket.emit('duel_invite_decline', {
-        roomId: invite.roomId,
+        roomId,
         senderUid: invite.senderUid,
         declinerUid: currentUser.uid,
         declinerName: currentUser.username || currentUser.name || 'Teman',
         reason,
       });
+    }
+    if (currentUser?.uid) {
+      recordDuelInviteDeclineInFirestore({
+        roomId,
+        declinerUid: currentUser.uid,
+        declinerName: currentUser.username || currentUser.name || 'Teman',
+        reason,
+      });
+      clearDuelInviteInFirestore(currentUser.uid, roomId);
     }
     setInvite(null);
     setShowReasons(false);

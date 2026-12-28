@@ -450,6 +450,48 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // ================================================
+    // DUEL 1V1 REAL-TIME: duelRooms/{roomId}
+    // Dibuat oleh host, otomatis dihapus setelah selesai / keluar tiba-tiba.
+    // ================================================
+    match /duelRooms/{roomId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.roomId == roomId
+        && request.resource.data.host.uid == request.auth.uid
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.mode in ['rebutan', 'cepat']
+        && request.resource.data.questionCount is int
+        && request.resource.data.questionCount >= 5
+        && request.resource.data.questionCount <= 10;
+      allow update: if isSignedIn()
+        && request.resource.data.host.uid == resource.data.host.uid
+        && (
+          resource.data.host.uid == request.auth.uid
+          || resource.data.challenger == null
+          || resource.data.challenger.uid == request.auth.uid
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inviteDeclines', 'updatedAtMs'])
+        );
+      allow delete: if isSignedIn()
+        && (
+          resource.data.host.uid == request.auth.uid
+          || (resource.data.challenger != null && resource.data.challenger.uid == request.auth.uid)
+          || isAdmin()
+        );
+    }
+
+    // Undangan Duel 1v1: duelInvites/{recipientUid}/items/{roomId}
+    match /duelInvites/{recipientUid}/items/{roomId} {
+      allow read: if isOwner(recipientUid) || isAdmin();
+      allow create, update: if isSignedIn()
+        && request.auth.uid != recipientUid
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.roomId == roomId;
+      allow delete: if isOwner(recipientUid)
+        || (isSignedIn() && resource.data.senderUid == request.auth.uid)
+        || isAdmin();
+    }
+
     // Tutup akses koleksi obrolan global lama
     match /global_chats/{chatId} {
       allow read, write: if false;

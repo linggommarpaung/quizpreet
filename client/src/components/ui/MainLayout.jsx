@@ -7,6 +7,8 @@ import OnboardingSurveyModal from './OnboardingSurveyModal';
 import ConfirmExitModal from './ConfirmExitModal';
 import DuelInviteModal from './DuelInviteModal';
 import { useSocket } from '../../contexts/SocketContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { cleanupStaleDuelRoomIfNeeded } from '../../services/duelRoomService';
 import {
     FaHouse,
     FaBookOpen,
@@ -35,6 +37,7 @@ const MainLayout = ({ children }) => {
     const navigate = useNavigate();
     const location = useLocation();
     const { totalUnreadCount = 0, chatNotifEnabled = false } = useSocket() || {};
+    const { currentUser } = useAuth() || {};
     const mainScrollRef = useRef(null);
     const exitGuardRef = useRef(null);
     const [hideBottomNav, setHideBottomNav] = useState(false);
@@ -53,7 +56,10 @@ const MainLayout = ({ children }) => {
         exitGuardRef.current = null;
         setPendingNavPath(null);
         setExitPrompt(null);
-    }, [location.pathname]);
+        if (currentUser?.uid) {
+            cleanupStaleDuelRoomIfNeeded(currentUser.uid, location.pathname);
+        }
+    }, [location.pathname, currentUser?.uid]);
 
     useEffect(() => {
         const handleOpenChatFromNotif = (event) => {

@@ -44,6 +44,7 @@ const getInitialNotificationPermission = () => getNotificationPermission();
 export const SocketProvider = ({ children }) => {
   const { currentUser, isEmailVerified } = useAuth();
   const [socket, setSocket] = useState(null);
+  const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
   const [typingByUser, setTypingByUser] = useState({});
   const [inboxByUser, setInboxByUser] = useState({});
@@ -164,8 +165,24 @@ export const SocketProvider = ({ children }) => {
 
   // 1. Efek Manajemen Koneksi Socket Global + Indikator Sedang Mengetik (khusus chat pribadi)
   useEffect(() => {
-    const newSocket = io(SOCKET_URL);
+    const newSocket = io(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 5000,
+      timeout: 10000,
+    });
     setSocket(newSocket);
+    setIsSocketConnected(Boolean(newSocket.connected));
+
+    const handleSocketConnect = () => setIsSocketConnected(true);
+    const handleSocketDisconnect = () => setIsSocketConnected(false);
+    const handleSocketError = () => setIsSocketConnected(false);
+
+    newSocket.on('connect', handleSocketConnect);
+    newSocket.on('disconnect', handleSocketDisconnect);
+    newSocket.on('connect_error', handleSocketError);
 
     const typingTimers = typingTimersRef.current;
 
@@ -223,6 +240,9 @@ export const SocketProvider = ({ children }) => {
     });
 
     return () => {
+      newSocket.off('connect', handleSocketConnect);
+      newSocket.off('disconnect', handleSocketDisconnect);
+      newSocket.off('connect_error', handleSocketError);
       typingTimers.forEach((timerId) => window.clearTimeout(timerId));
       typingTimers.clear();
       newSocket.disconnect();
@@ -436,6 +456,7 @@ export const SocketProvider = ({ children }) => {
     <SocketContext.Provider
       value={{
         socket,
+        isSocketConnected,
         onlineUserIds,
         typingByUser,
         emitTypingStart,
