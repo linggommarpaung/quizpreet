@@ -1,0 +1,281 @@
+/* client/src/components/ui/CustomAnswerInput.module.css */
+
+.wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.displayBox {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background-color: var(--card-bg);
+  border: 2px solid var(--primary-color);
+  box-shadow: 0 3px 12px -6px rgba(29, 144, 245, 0.35);
+  gap: 2px;
+}
+
+.displayValue {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-color);
+  letter-spacing: 0.03em;
+  word-break: break-all;
+}
+
+.displayPlaceholder {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-color-subtle);
+}
+
+.caret {
+  width: 2px;
+  height: 20px;
+  background-color: var(--primary-color);
+  margin-left: 1px;
+  border-radius: 2px;
+  animation: caretBlink 0.95s steps(1) infinite;
+}
+
+@keyframes caretBlink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+.clearInlineBtn {
+  margin-left: auto;
+  background: var(--background-color-light);
+  border: 1px solid var(--border-color);
+  color: var(--text-color-muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* ==================== NUMPAD ==================== */
+.numpadGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.numpadRow {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.numpadActionsRow {
+  display: grid;
+  grid-template-columns: 0.9fr 1fr 1.6fr;
+  gap: 7px;
+}
+
+.numKey {
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-color);
+  font-size: 1.12rem;
+  font-weight: 800;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 2px 0 rgba(15, 23, 42, 0.08);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+}
+
+.numKey:active:not(:disabled) {
+  transform: translateY(2px) scale(0.97);
+  box-shadow: none;
+}
+
+.numKey:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.keyMuted {
+  background-color: var(--background-color-light);
+  color: var(--text-color-muted);
+}
+
+.keyDanger {
+  background-color: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #dc2626;
+}
+
+.keySubmit {
+  background-color: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+  font-size: 0.92rem;
+}
+
+/* ==================== KEYBOARD QWERTY ==================== */
+.keyboardGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kbRow {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.kbRowIndent {
+  padding: 0 10px;
+}
+
+.kbKey {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-color);
+  font-size: 0.88rem;
+  font-weight: 800;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 2px 0 rgba(15, 23, 42, 0.08);
+  transition: transform 0.08s ease;
+}
+
+.kbKey:active:not(:disabled) {
+  transform: translateY(2px) scale(0.96);
+  box-shadow: none;
+}
+
+.kbKey:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kbBackspace {
+  flex: 1.45;
+  background-color: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #dc2626;
+}
+
+.kbBottomRow {
+  display: grid;
+  grid-template-columns: 1.8fr 1.2fr;
+  gap: 7px;
+  margin-top: 2px;
+}
+
+.kbSpace,
+.kbSubmit {
+  height: 42px;
+  border-radius: 11px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.kbSpace {
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color-light);
+  color: var(--text-color-muted);
+}
+
+.kbSubmit {
+  border: none;
+  background-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.kbSpace:disabled,
+.kbSubmit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ==================== CHOICE GRID (FALLBACK SOAL PILIHAN GANDA PANJANG) ==================== */
+.choiceGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.choiceBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1.5px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-color);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.08s ease;
+}
+
+.choiceBtn:hover:not(:disabled) {
+  border-color: var(--primary-color);
+}
+
+.choiceBtn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.choiceBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.choiceLetter {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background-color: var(--primary-soft-bg);
+  color: var(--primary-deep);
+  font-size: 0.8rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.choiceContent {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.4;
+}

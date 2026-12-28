@@ -13,12 +13,14 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
 import { useAuth } from '../contexts/AuthContext';
+import { useSocket } from '../contexts/SocketContext';
 import SoundContext from '../contexts/SoundContext';
 import ThemeSwitcher from '../components/ThemeSwitcher';
 import { followUser, unfollowUser } from '../services/followService';
 import { ConfirmUnfollowModal } from '../components/ui/UserQuickCardModal';
 import UsernameDisplay from '../components/ui/UsernameDisplay';
 import { USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, sanitizeUsernameInput } from '../constants/username';
+import { showSystemNotification } from '../utils/notifications';
 import styles from './ProfilePage.module.css';
 import { toast } from 'react-hot-toast';
 import {
@@ -60,6 +62,8 @@ import {
   FaUserPen,
   FaRightFromBracket,
   FaTag,
+  FaBell,
+  FaBellSlash,
 } from 'react-icons/fa6';
 
 // 5 pilihan tag profil (pengguna dapat memilih maksimal 3 tag)
@@ -102,6 +106,12 @@ const ProfilePage = ({ targetUserId = null }) => {
   } = useAuth();
   const { soundEnabled, toggleSound, soundVolume, setSoundVolume, playClick } =
     useContext(SoundContext);
+  const {
+    chatNotifEnabled = false,
+    setChatNotifEnabled,
+    notificationPermission = 'default',
+    requestNotificationPermission,
+  } = useSocket() || {};
   const outletContext = useOutletContext() || {};
   const { setHideBottomNav } = outletContext;
   const navigate = useNavigate();
@@ -1341,6 +1351,61 @@ const ProfilePage = ({ targetUserId = null }) => {
                       if (soundEnabled && soundVolume > 0) playClick(soundVolume);
                     }}
                   />
+                </div>
+
+                <div className={styles.settingsDivider} />
+
+                <div className={styles.settingsRow}>
+                  <div className={styles.settingsRowLeft}>
+                    <span className={styles.settingsIconBox}>
+                      {chatNotifEnabled ? (
+                        <FaBell aria-hidden="true" />
+                      ) : (
+                        <FaBellSlash aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className={styles.settingsRowMeta}>
+                      <strong>Notifikasi Pesan</strong>
+                      <span>
+                        {chatNotifEnabled
+                          ? notificationPermission === 'denied'
+                            ? 'Diblokir browser — izinkan di Pengaturan Situs'
+                            : 'Aktif (otomatis senyap saat belajar, quiz & mabar)'
+                          : 'Nonaktif — ikon love tetap merah tanpa angka pesan'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={chatNotifEnabled}
+                    aria-label="Aktifkan notifikasi pesan"
+                    className={`${styles.iosSwitch} ${chatNotifEnabled ? styles.iosSwitchOn : ''}`}
+                    onClick={async () => {
+                      const next = !chatNotifEnabled;
+                      if (next) {
+                        setChatNotifEnabled?.(true);
+                        const perm = await requestNotificationPermission?.();
+                        if (perm === 'granted') {
+                          toast.success('Notifikasi pesan diaktifkan.');
+                          showSystemNotification({
+                            title: 'Notifikasi QuizPride Aktif',
+                            body: 'Pesan baru akan muncul di notification bar.',
+                            tag: 'qp-notif-ready',
+                          });
+                        } else if (perm === 'denied') {
+                          toast.error('Izin notifikasi ditolak browser. Aktifkan di Pengaturan Situs.');
+                        } else {
+                          toast.success('Notifikasi pesan diaktifkan.');
+                        }
+                      } else {
+                        setChatNotifEnabled?.(false);
+                        toast.success('Notifikasi pesan dimatikan.');
+                      }
+                    }}
+                  >
+                    <span className={styles.iosSwitchThumb} />
+                  </button>
                 </div>
 
                 <div className={styles.settingsDivider} />

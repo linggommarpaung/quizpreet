@@ -37,6 +37,14 @@ const activeLobbies = {};
 const activeGroupLobbies = {};
 const onlineUsers = {};
 
+const DUEL_POINTS_CORRECT = 10;
+const DUEL_POINTS_WRONG = 5;
+const DUEL_HEARTBEAT_TIMEOUT_MS = 4800;
+const DUEL_PAUSE_GRACE_MS = 25000;
+const DUEL_REVEAL_DELAY_MS = 2200;
+const DUEL_BUZZ_ANSWER_MS = 20000;
+const DUEL_RACE_ROUND_MS = 30000;
+
 function generateRoomId() {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let result = '';
@@ -45,6 +53,277 @@ function generateRoomId() {
     }
     return result;
 }
+
+function normalizeAnswerText(raw) {
+    return String(raw ?? '')
+        .replace(/<[^>]*>/g, '')
+        .replace(/\$/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .toLowerCase()
+        .replace(/,/g, '.')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function sanitizeDuelQuestion(q) {
+    if (!q) return null;
+    return {
+        id: q.id,
+        question: q.question,
+        options: q.inputType === 'choice' ? q.options : [],
+        inputType: q.inputType,
+        answerLength: q.answerLength || 1,
+    };
+}
+
+function serializeLobbyPublic(lobby) {
+    if (!lobby) return null;
+    const match = lobby.match
+        ? {
+              status: lobby.match.status,
+              currentIndex: lobby.match.currentIndex,
+              totalQuestions: lobby.match.questions.length,
+              mode: lobby.mode,
+              scores: { ...lobby.match.scores },
+              correctCounts: { ...lobby.match.correctCounts },
+              wrongCounts: { ...lobby.match.wrongCounts },
+              roundPhase: lobby.match.roundPhase,
+              buzzedByUid: lobby.match.buzzedByUid || null,
+              buzzedByName: lobby.match.buzzedByName || null,
+              attemptedUids: [...(lobby.match.attemptedUids || [])],
+              answeredUids: Object.keys(lobby.match.answers || {}),
+              roundEndsAt: lobby.match.roundEndsAt || null,
+              currentQuestion: sanitizeDuelQuestion(lobby.match.questions[lobby.match.currentIndex]),
+              lastReveal: lobby.match.lastReveal || null,
+              pausedByUid: lobby.match.pausedByUid || null,
+              pausedByName: lobby.match.pausedByName || null,
+              pauseReason: lobby.match.pauseReason || null,
+              pauseDeadlineAt: lobby.match.pauseDeadlineAt || null,
+              winnerUid: lobby.match.winnerUid || null,
+              forfeitByUid: lobby.match.forfeitByUid || null,
+              isDraw: Boolean(lobby.match.isDraw),
+              playerHealth: lobby.match.playerHealth,
+          }
+        : null;
+
+    return {
+        roomId: lobby.roomId,
+        status: lobby.status,
+        subject: lobby.subject,
+        subjectName: lobby.subjectName,
+        level: lobby.level,
+        levelLabel: lobby.levelLabel,
+        mode: lobby.mode,
+        questionCount: lobby.questionCount,
+        host: lobby.host
+            ? {
+                  uid: lobby.host.uid,
+                  name: lobby.host.name,
+                  photoURL: lobby.host.photoURL || '',
+                  isReady: Boolean(lobby.host.isReady),
+              }
+            : null,
+        challenger: lobby.challenger
+            ? {
+                  uid: lobby.challenger.uid,
+                  name: lobby.challenger.name,
+                  photoURL: lobby.challenger.photoURL || '',
+                  isReady: Boolean(lobby.challenger.isReady),
+              }
+            : null,
+        match,
+    };
+}
+
+function clearLobbyTimers(lobby) {
+    if (!lobby) return;
+    if (lobby._advanceTimer) {
+        clearTimeout(lobby._advanceTimer);
+        lobby._advanceTimer = null;
+    }
+}
+
+function finishDuelMatch(lobby, { forfeitByUid = null } = {}) {
+    if (!lobby || !lobby.match) return;
+    clearLobbyTimers(lobby);
+    const m = lobby.match;
+    const hostUid = lobby.host?.uid;
+    const chalUid = lobby.challenger?.uid;
+
+    let winnerUid = null;
+    let isDraw = false;
+
+    if (forfeitByUid) {
+        winnerUid = forfeitByUid === hostUid ? chalUid : hostUid;
+    } else {
+        const hostScore = Number(m.scores[hostUid] || 0);
+        const chalScore = Number(m.scores[chalUid] || 0);
+        if (hostScore > chalScore) winnerUid = hostUid;
+        else if (chalScore > hostScore) winnerUid = chalUid;
+        else isDraw = true;
+    }
+
+    lobby.status = 'finished';
+    m.status = 'finished';
+    m.roundPhase = 'finished';
+    m.winnerUid = winnerUid;
+    m.forfeitByUid = forfeitByUid;
+    m.isDraw = isDraw;
+    m.pausedByUid = null;
+    m.pausedByName = null;
+    m.pauseReason = null;
+    m.pauseDeadlineAt = null;
+    m.roundEndsAt = null;
+
+    io.to(lobby.roomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+}
+
+function scheduleNextRound(lobby) {
+    clearLobbyTimers(lobby);
+    lobby._advanceTimer = setTimeout(() => {
+        const active = activeLobbies[lobby.roomId];
+        if (!active || !active.match) return;
+        if (active.match.status === 'paused' || active.match.status === 'finished') return;
+
+        const nextIdx = active.match.currentIndex + 1;
+        if (nextIdx >= active.match.questions.length) {
+            finishDuelMatch(active);
+            return;
+        }
+
+        active.match.currentIndex = nextIdx;
+        active.match.roundPhase = 'open';
+        active.match.buzzedByUid = null;
+        active.match.buzzedByName = null;
+        active.match.attemptedUids = [];
+        active.match.answers = {};
+        active.match.lastReveal = null;
+        active.match.roundEndsAt =
+            active.mode === 'cepat' ? Date.now() + DUEL_RACE_ROUND_MS : null;
+
+        io.to(active.roomId).emit('duel_state_update', serializeLobbyPublic(active));
+    }, DUEL_REVEAL_DELAY_MS);
+}
+
+function revealRoundAndAdvance(lobby, reasonText = '') {
+    if (!lobby || !lobby.match) return;
+    const m = lobby.match;
+    const currentQ = m.questions[m.currentIndex];
+    const displayCorrect =
+        currentQ.inputType === 'choice'
+            ? currentQ.options[Number(currentQ.correctAnswer)] || currentQ.correctAnswer
+            : currentQ.correctAnswer;
+
+    m.roundPhase = 'reveal';
+    m.roundEndsAt = null;
+    m.lastReveal = {
+        correctAnswer: displayCorrect,
+        explanation: currentQ.explanation || '',
+        answers: { ...m.answers },
+        reason: reasonText,
+    };
+
+    io.to(lobby.roomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+    scheduleNextRound(lobby);
+}
+
+// Pemantau real-time koneksi / lag / AFK tiap 1 detik untuk seluruh room duel aktif
+setInterval(() => {
+    const now = Date.now();
+    Object.values(activeLobbies).forEach((lobby) => {
+        if (!lobby || !lobby.match) return;
+        const m = lobby.match;
+        if (m.status !== 'playing' && m.status !== 'paused') return;
+
+        const players = [lobby.host, lobby.challenger].filter(Boolean);
+        if (players.length < 2) return;
+
+        let problemPlayer = null;
+        let problemReason = 'lag';
+
+        for (const p of players) {
+            const health = m.playerHealth[p.uid];
+            if (!health) continue;
+            if (!health.connected) {
+                problemPlayer = p;
+                problemReason = 'disconnected';
+                break;
+            }
+            if (!health.visible) {
+                problemPlayer = p;
+                problemReason = 'afk';
+                break;
+            }
+            if (now - health.lastHeartbeatAt > DUEL_HEARTBEAT_TIMEOUT_MS) {
+                problemPlayer = p;
+                problemReason = 'lag';
+                break;
+            }
+        }
+
+        if (problemPlayer) {
+            if (m.status === 'playing') {
+                clearLobbyTimers(lobby);
+                const remainingRoundMs = m.roundEndsAt ? Math.max(2000, m.roundEndsAt - now) : null;
+                m.remainingRoundMs = remainingRoundMs;
+                m.roundEndsAt = null;
+                m.status = 'paused';
+                lobby.status = 'paused';
+                m.pausedByUid = problemPlayer.uid;
+                m.pausedByName = problemPlayer.name || 'Pemain';
+                m.pauseReason = problemReason;
+                m.pauseDeadlineAt = now + DUEL_PAUSE_GRACE_MS;
+                io.to(lobby.roomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+            } else if (m.pauseDeadlineAt && now >= m.pauseDeadlineAt) {
+                finishDuelMatch(lobby, { forfeitByUid: problemPlayer.uid });
+            }
+            return;
+        }
+
+        // Kedua pemain kembali sehat & aktif -> langsung lanjutkan!
+        if (m.status === 'paused') {
+            m.status = 'playing';
+            lobby.status = 'playing';
+            m.pausedByUid = null;
+            m.pausedByName = null;
+            m.pauseReason = null;
+            m.pauseDeadlineAt = null;
+            if (m.remainingRoundMs) {
+                m.roundEndsAt = now + m.remainingRoundMs;
+                m.remainingRoundMs = null;
+            }
+            io.to(lobby.roomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+            if (m.roundPhase === 'reveal') {
+                scheduleNextRound(lobby);
+            }
+            return;
+        }
+
+        // Cek batas waktu ronde di server
+        if (m.status === 'playing' && m.roundEndsAt && now >= m.roundEndsAt) {
+            if (lobby.mode === 'cepat' && m.roundPhase === 'open') {
+                revealRoundAndAdvance(lobby, 'Waktu habis!');
+            } else if (lobby.mode === 'rebutan' && m.roundPhase === 'buzzed') {
+                const timedOutUid = m.buzzedByUid;
+                if (timedOutUid) {
+                    m.scores[timedOutUid] = Number(m.scores[timedOutUid] || 0) - DUEL_POINTS_WRONG;
+                    m.wrongCounts[timedOutUid] = Number(m.wrongCounts[timedOutUid] || 0) + 1;
+                    m.answers[timedOutUid] = { answer: '(Waktu habis)', isCorrect: false, delta: -DUEL_POINTS_WRONG };
+                    if (!m.attemptedUids.includes(timedOutUid)) m.attemptedUids.push(timedOutUid);
+                }
+                const other = players.find((p) => p.uid !== timedOutUid);
+                if (other && !m.attemptedUids.includes(other.uid)) {
+                    m.buzzedByUid = other.uid;
+                    m.buzzedByName = other.name || 'Lawan';
+                    m.roundEndsAt = Date.now() + DUEL_BUZZ_ANSWER_MS;
+                    io.to(lobby.roomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+                } else {
+                    revealRoundAndAdvance(lobby, 'Waktu menjawab habis!');
+                }
+            }
+        }
+    });
+}, 1000);
 
 io.on('connection', (socket) => {
     console.log(`[SOCKET] User terhubung: ${socket.id}`);
@@ -63,7 +342,7 @@ io.on('connection', (socket) => {
 
     // Event opsional jika user sengaja logout / keluar dari tab chat tanpa menutup aplikasi
     socket.on('user_offline', ({ uid }) => {
-        if (uid && onlineUsers[uid]) {
+        if (uid && onlineUsers[uid] === socket.id) {
             delete onlineUsers[uid];
             io.emit('list_online_users', Object.keys(onlineUsers));
             console.log(`[CHAT] User ${uid} sekarang OFFLINE.`);
@@ -107,27 +386,104 @@ io.on('connection', (socket) => {
         }
     });
 
-    // EVENT 1: Pembuatan Room Baru oleh Host
-    socket.on('create_room', ({ uid, name, photoURL, subject }) => {
+    // EVENT 1: Pembuatan Room Duel 1v1 Baru oleh Host (dengan kategori, mapel, mode, jumlah soal)
+    socket.on('create_room', (payload = {}) => {
+        const {
+            uid,
+            name,
+            photoURL,
+            subject,
+            subjectName,
+            level,
+            levelLabel,
+            mode,
+            questionCount,
+        } = payload;
+        if (!uid) return;
         const roomId = generateRoomId();
-        
+        const safeMode = mode === 'cepat' ? 'cepat' : 'rebutan';
+        const safeCount = Math.max(5, Math.min(10, Math.floor(Number(questionCount) || 5)));
+
         activeLobbies[roomId] = {
-            roomId: roomId,
+            roomId,
             status: 'waiting',
-            subject: subject,
-            host: { socketId: socket.id, uid, name, photoURL, isReady: true },
-            challenger: null
+            subject: String(subject || 'MTK').trim().toUpperCase(),
+            subjectName: String(subjectName || subject || 'Matematika').trim().slice(0, 60),
+            level: String(level || 'semua').trim().toLowerCase(),
+            levelLabel: String(levelLabel || 'Semua Jalur').trim().slice(0, 40),
+            mode: safeMode,
+            questionCount: safeCount,
+            host: { socketId: socket.id, uid, name: name || 'Host', photoURL: photoURL || '', isReady: true },
+            challenger: null,
+            match: null,
         };
 
         socket.join(roomId);
-        socket.emit('room_created', { roomId });
-        console.log(`[SOCKET] Room ${roomId} berhasil dibuat oleh Host: ${name}`);
+        socket.emit('room_created', { roomId, lobby: serializeLobbyPublic(activeLobbies[roomId]) });
+        console.log(`[SOCKET] Room ${roomId} [${safeMode}/${safeCount}] dibuat oleh ${name}`);
     });
 
-    // EVENT 2: Challenger Masuk Lewat Klik Tombol Gabung / Masukkan Kode Manual
+    // Kirim undangan duel langsung ke teman mutual online
+    socket.on('duel_invite_send', (payload = {}) => {
+        const {
+            roomId,
+            senderUid,
+            senderName,
+            senderPhoto,
+            recipientUid,
+        } = payload;
+        if (!roomId || !senderUid || !recipientUid || senderUid === recipientUid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const lobby = activeLobbies[cleanRoomId];
+        if (!lobby || lobby.host?.uid !== senderUid || lobby.status !== 'waiting') return;
+
+        const targetSocketId = onlineUsers[recipientUid];
+        if (!targetSocketId) {
+            return socket.emit('duel_invite_feedback', {
+                recipientUid,
+                status: 'offline',
+                message: 'Teman sedang tidak aktif.',
+            });
+        }
+
+        io.to(targetSocketId).emit('duel_invite_received', {
+            roomId: cleanRoomId,
+            senderUid,
+            senderName: String(senderName || lobby.host.name || 'Teman').slice(0, 40),
+            senderPhoto: String(senderPhoto || lobby.host.photoURL || ''),
+            subject: lobby.subject,
+            subjectName: lobby.subjectName,
+            levelLabel: lobby.levelLabel,
+            mode: lobby.mode,
+            questionCount: lobby.questionCount,
+        });
+
+        socket.emit('duel_invite_feedback', {
+            recipientUid,
+            status: 'sent',
+            message: 'Undangan duel terkirim.',
+        });
+    });
+
+    // Teman menolak undangan beserta salah satu dari 5 alasan singkat
+    socket.on('duel_invite_decline', (payload = {}) => {
+        const { roomId, senderUid, declinerUid, declinerName, reason } = payload;
+        if (!senderUid || !declinerUid) return;
+        const targetSocketId = onlineUsers[senderUid];
+        if (targetSocketId) {
+            io.to(targetSocketId).emit('duel_invite_declined', {
+                roomId: String(roomId || '').toUpperCase(),
+                declinerUid,
+                declinerName: String(declinerName || 'Teman').slice(0, 40),
+                reason: String(reason || 'Lain kali ya').slice(0, 60),
+            });
+        }
+    });
+
+    // EVENT 2: Challenger Masuk Lewat Klik Tombol Gabung / Kode Manual / Terima Undangan
     socket.on('join_room', ({ roomId, uid, name, photoURL }) => {
-        if (!roomId) return;
-        const cleanRoomId = roomId.trim().toUpperCase();
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
         const lobby = activeLobbies[cleanRoomId];
 
         if (!lobby) {
@@ -136,8 +492,13 @@ io.on('connection', (socket) => {
 
         if (lobby.host.uid === uid) {
             lobby.host.socketId = socket.id;
+            if (lobby.match?.playerHealth?.[uid]) {
+                lobby.match.playerHealth[uid].connected = true;
+                lobby.match.playerHealth[uid].visible = true;
+                lobby.match.playerHealth[uid].lastHeartbeatAt = Date.now();
+            }
             socket.join(cleanRoomId);
-            return io.to(cleanRoomId).emit('room_updated', lobby);
+            return io.to(cleanRoomId).emit('room_updated', serializeLobbyPublic(lobby));
         }
 
         if (lobby.challenger && lobby.challenger.uid !== uid) {
@@ -145,77 +506,263 @@ io.on('connection', (socket) => {
         }
 
         if (!lobby.challenger) {
-            lobby.challenger = { socketId: socket.id, uid, name, photoURL, isReady: false };
+            lobby.challenger = { socketId: socket.id, uid, name: name || 'Penantang', photoURL: photoURL || '', isReady: true };
             console.log(`[SOCKET] Challenger ${name} bergabung ke room ${cleanRoomId}`);
-            
-            // KIRIM NOTIFIKASI KHUSUS KE HOST: Lawan baru masuk
-            socket.to(cleanRoomId).emit('challenger_joined_toast', { 
-                message: `${name} telah memasuki lobby pertandingan, siap dimulai!` 
+            socket.to(cleanRoomId).emit('challenger_joined_toast', {
+                message: `${name || 'Penantang'} bergabung ke lobby duel!`
             });
         } else if (lobby.challenger.uid === uid) {
             lobby.challenger.socketId = socket.id;
+            if (lobby.match?.playerHealth?.[uid]) {
+                lobby.match.playerHealth[uid].connected = true;
+                lobby.match.playerHealth[uid].visible = true;
+                lobby.match.playerHealth[uid].lastHeartbeatAt = Date.now();
+            }
         }
 
         socket.join(cleanRoomId);
-        io.to(cleanRoomId).emit('room_updated', lobby);
+        io.to(cleanRoomId).emit('room_updated', serializeLobbyPublic(lobby));
     });
 
-    // EVENT 3: Sinkronisasi Otomatis Via Share Link Langsung
+    // EVENT 3: Sinkronisasi Otomatis Via URL Lobby / Share Link
     socket.on('get_room_status', ({ roomId, uid, name, photoURL }) => {
-        if (!roomId) return;
-        const cleanRoomId = roomId.trim().toUpperCase();
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
         const lobby = activeLobbies[cleanRoomId];
-        
+
         if (!lobby) {
-            return socket.emit('join_error', { message: 'Sesi tautan mabar tidak ditemukan atau sudah hangus!' });
+            return socket.emit('join_error', { message: 'Sesi duel tidak ditemukan atau sudah berakhir!' });
         }
 
         socket.join(cleanRoomId);
 
         if (lobby.host.uid === uid) {
             lobby.host.socketId = socket.id;
-        } 
-        else if (lobby.challenger && lobby.challenger.uid === uid) {
+            if (lobby.match?.playerHealth?.[uid]) {
+                lobby.match.playerHealth[uid].connected = true;
+                lobby.match.playerHealth[uid].visible = true;
+                lobby.match.playerHealth[uid].lastHeartbeatAt = Date.now();
+            }
+        } else if (lobby.challenger && lobby.challenger.uid === uid) {
             lobby.challenger.socketId = socket.id;
-        } 
-        else if (!lobby.challenger) {
-            lobby.challenger = { socketId: socket.id, uid, name, photoURL, isReady: false };
-            console.log(`[SOCKET] Challenger ${name} masuk via Tautan Link ke room ${cleanRoomId}`);
-            
-            // KIRIM NOTIFIKASI KHUSUS KE HOST VIA LINK: Lawan baru masuk
-            socket.to(cleanRoomId).emit('challenger_joined_toast', { 
-                message: `${name} telah memasuki lobby pertandingan, siap dimulai!` 
+            if (lobby.match?.playerHealth?.[uid]) {
+                lobby.match.playerHealth[uid].connected = true;
+                lobby.match.playerHealth[uid].visible = true;
+                lobby.match.playerHealth[uid].lastHeartbeatAt = Date.now();
+            }
+        } else if (!lobby.challenger && lobby.status === 'waiting') {
+            lobby.challenger = { socketId: socket.id, uid, name: name || 'Penantang', photoURL: photoURL || '', isReady: true };
+            socket.to(cleanRoomId).emit('challenger_joined_toast', {
+                message: `${name || 'Penantang'} bergabung ke lobby duel!`
             });
-        } 
-        else {
-            return socket.emit('join_error', { message: 'Maaf, room duel ini sudah penuh!' });
+        } else {
+            return socket.emit('join_error', { message: 'Maaf, room duel ini sudah penuh atau sudah berjalan!' });
         }
 
-        io.to(cleanRoomId).emit('room_updated', lobby);
+        io.to(cleanRoomId).emit('room_updated', serializeLobbyPublic(lobby));
     });
 
-    // EVENT HOST KELUAR SECARA SENGAJA (Klik Ya di Popup)
+    // Mulai pertandingan duel 1v1 dengan soal yang sudah diambil host dari Firestore
+    socket.on('start_game_trigger', ({ roomId, uid, questions }) => {
+        if (!roomId) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const lobby = activeLobbies[cleanRoomId];
+        if (!lobby || !lobby.challenger) return;
+        if (uid && lobby.host?.uid !== uid) return;
+
+        const cleanQuestions = Array.isArray(questions)
+            ? questions
+                  .slice(0, 10)
+                  .filter((q) => q && typeof q.question === 'string' && q.question.trim())
+                  .map((q, idx) => ({
+                      id: String(q.id || `dq-${idx + 1}`),
+                      question: String(q.question).trim(),
+                      options: Array.isArray(q.options) ? q.options.map((o) => String(o ?? '')) : [],
+                      inputType: ['numpad', 'keyboard', 'choice'].includes(q.inputType)
+                          ? q.inputType
+                          : 'keyboard',
+                      correctAnswer: String(q.correctAnswer ?? '').trim(),
+                      explanation: String(q.explanation || '').trim(),
+                      answerLength: Math.max(1, Number(q.answerLength) || 1),
+                  }))
+            : [];
+
+        if (cleanQuestions.length < 5) {
+            return socket.emit('duel_error', {
+                message: 'Minimal 5 soal valid diperlukan untuk memulai duel.',
+            });
+        }
+
+        const now = Date.now();
+        const hostUid = lobby.host.uid;
+        const chalUid = lobby.challenger.uid;
+
+        lobby.status = 'playing';
+        lobby.match = {
+            status: 'playing',
+            questions: cleanQuestions,
+            currentIndex: 0,
+            scores: { [hostUid]: 0, [chalUid]: 0 },
+            correctCounts: { [hostUid]: 0, [chalUid]: 0 },
+            wrongCounts: { [hostUid]: 0, [chalUid]: 0 },
+            roundPhase: 'open',
+            buzzedByUid: null,
+            buzzedByName: null,
+            attemptedUids: [],
+            answers: {},
+            lastReveal: null,
+            roundEndsAt: lobby.mode === 'cepat' ? now + DUEL_RACE_ROUND_MS : null,
+            remainingRoundMs: null,
+            pausedByUid: null,
+            pausedByName: null,
+            pauseReason: null,
+            pauseDeadlineAt: null,
+            winnerUid: null,
+            forfeitByUid: null,
+            isDraw: false,
+            playerHealth: {
+                [hostUid]: { connected: true, visible: true, lastHeartbeatAt: now },
+                [chalUid]: { connected: true, visible: true, lastHeartbeatAt: now },
+            },
+        };
+
+        io.to(cleanRoomId).emit('game_started_broadcast', serializeLobbyPublic(lobby));
+        console.log(`[DUEL] Room ${cleanRoomId} dimulai (${lobby.mode}, ${cleanQuestions.length} soal).`);
+    });
+
+    // Mode Rebutan Soal: pemain pertama yang menekan tombol langsung mengunci input
+    socket.on('duel_buzz', ({ roomId, uid, questionIndex }) => {
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const lobby = activeLobbies[cleanRoomId];
+        if (!lobby?.match || lobby.mode !== 'rebutan') return;
+        const m = lobby.match;
+        if (m.status !== 'playing' || m.roundPhase !== 'open') return;
+        if (Number(questionIndex) !== m.currentIndex) return;
+        if (m.attemptedUids.includes(uid)) return;
+
+        const player = [lobby.host, lobby.challenger].find((p) => p && p.uid === uid);
+        if (!player) return;
+
+        m.roundPhase = 'buzzed';
+        m.buzzedByUid = uid;
+        m.buzzedByName = player.name || 'Pemain';
+        m.roundEndsAt = Date.now() + DUEL_BUZZ_ANSWER_MS;
+
+        io.to(cleanRoomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+    });
+
+    // Pengiriman jawaban server-authoritative untuk kedua mode
+    socket.on('duel_submit_answer', ({ roomId, uid, questionIndex, answerText }) => {
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const lobby = activeLobbies[cleanRoomId];
+        if (!lobby?.match) return;
+        const m = lobby.match;
+        if (m.status !== 'playing') return;
+        if (Number(questionIndex) !== m.currentIndex) return;
+
+        const players = [lobby.host, lobby.challenger].filter(Boolean);
+        const player = players.find((p) => p.uid === uid);
+        const opponent = players.find((p) => p.uid !== uid);
+        if (!player || !opponent) return;
+
+        const currentQ = m.questions[m.currentIndex];
+        if (!currentQ) return;
+
+        const submitted = String(answerText ?? '').trim();
+        if (!submitted) return;
+
+        const isCorrect =
+            currentQ.inputType === 'choice'
+                ? submitted === String(currentQ.correctAnswer)
+                : normalizeAnswerText(submitted) === normalizeAnswerText(currentQ.correctAnswer);
+
+        const displayAnswer =
+            currentQ.inputType === 'choice'
+                ? currentQ.options[Number(submitted)] || submitted
+                : submitted;
+
+        if (lobby.mode === 'rebutan') {
+            if (m.roundPhase !== 'buzzed' || m.buzzedByUid !== uid) return;
+
+            if (isCorrect) {
+                m.scores[uid] = Number(m.scores[uid] || 0) + DUEL_POINTS_CORRECT;
+                m.correctCounts[uid] = Number(m.correctCounts[uid] || 0) + 1;
+                m.answers[uid] = { answer: displayAnswer, isCorrect: true, delta: DUEL_POINTS_CORRECT };
+                revealRoundAndAdvance(lobby, `${player.name} menjawab benar! (+${DUEL_POINTS_CORRECT})`);
+            } else {
+                m.scores[uid] = Number(m.scores[uid] || 0) - DUEL_POINTS_WRONG;
+                m.wrongCounts[uid] = Number(m.wrongCounts[uid] || 0) + 1;
+                m.answers[uid] = { answer: displayAnswer, isCorrect: false, delta: -DUEL_POINTS_WRONG };
+                if (!m.attemptedUids.includes(uid)) m.attemptedUids.push(uid);
+
+                if (!m.attemptedUids.includes(opponent.uid)) {
+                    // Kesempatan rebound untuk lawan!
+                    m.buzzedByUid = opponent.uid;
+                    m.buzzedByName = opponent.name || 'Lawan';
+                    m.roundEndsAt = Date.now() + DUEL_BUZZ_ANSWER_MS;
+                    io.to(cleanRoomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+                } else {
+                    revealRoundAndAdvance(lobby, 'Kedua pemain belum tepat.');
+                }
+            }
+            return;
+        }
+
+        // Mode Cepat-Cepatan
+        if (m.roundPhase !== 'open' || m.answers[uid]) return;
+        const delta = isCorrect ? DUEL_POINTS_CORRECT : -DUEL_POINTS_WRONG;
+        m.scores[uid] = Number(m.scores[uid] || 0) + delta;
+        if (isCorrect) m.correctCounts[uid] = Number(m.correctCounts[uid] || 0) + 1;
+        else m.wrongCounts[uid] = Number(m.wrongCounts[uid] || 0) + 1;
+        m.answers[uid] = { answer: displayAnswer, isCorrect, delta };
+
+        if (Object.keys(m.answers).length >= 2) {
+            revealRoundAndAdvance(lobby, 'Kedua pemain sudah menjawab!');
+        } else {
+            io.to(cleanRoomId).emit('duel_state_update', serializeLobbyPublic(lobby));
+        }
+    });
+
+    // Heartbeat real-time untuk deteksi lag / tab tidak aktif / AFK
+    socket.on('duel_heartbeat', ({ roomId, uid, visible = true }) => {
+        if (!roomId || !uid) return;
+        const cleanRoomId = String(roomId).trim().toUpperCase();
+        const lobby = activeLobbies[cleanRoomId];
+        if (!lobby?.match?.playerHealth?.[uid]) return;
+        lobby.match.playerHealth[uid].connected = true;
+        lobby.match.playerHealth[uid].visible = Boolean(visible);
+        lobby.match.playerHealth[uid].lastHeartbeatAt = Date.now();
+    });
+
+    // EVENT HOST KELUAR SECARA SENGAJA
     socket.on('host_leave_room', ({ roomId }) => {
         if (!roomId) return;
-        const cleanRoomId = roomId.trim().toUpperCase();
+        const cleanRoomId = String(roomId).trim().toUpperCase();
         if (activeLobbies[cleanRoomId]) {
-            io.to(cleanRoomId).emit('player_left_broadcast', { message: 'Host telah meninggalkan lobby, ruangan dibubarkan!' });
+            clearLobbyTimers(activeLobbies[cleanRoomId]);
+            io.to(cleanRoomId).emit('player_left_broadcast', { message: 'Host telah meninggalkan duel, ruangan dibubarkan!' });
             delete activeLobbies[cleanRoomId];
-            console.log(`[EXIT] Room ${cleanRoomId} dihapus secara instan karena Host memilih keluar.`);
+            console.log(`[EXIT] Room ${cleanRoomId} dihapus karena Host keluar.`);
         }
     });
 
-    // EVENT CHALLENGER KELUAR SECARA SENGAJA (Klik Ya di Popup)
+    // EVENT CHALLENGER KELUAR SECARA SENGAJA
     socket.on('challenger_leave_room', ({ roomId }) => {
         if (!roomId) return;
-        const cleanRoomId = roomId.trim().toUpperCase();
+        const cleanRoomId = String(roomId).trim().toUpperCase();
         const lobby = activeLobbies[cleanRoomId];
         if (lobby) {
             const challengerName = lobby.challenger ? lobby.challenger.name : 'Lawan';
+            if (lobby.match && (lobby.match.status === 'playing' || lobby.match.status === 'paused')) {
+                finishDuelMatch(lobby, { forfeitByUid: lobby.challenger?.uid });
+                return;
+            }
             lobby.challenger = null;
-            io.to(cleanRoomId).emit('room_updated', lobby);
-            io.to(cleanRoomId).emit('challenger_left_notification', { message: `${challengerName} telah keluar dari lobby mabar.` });
-            console.log(`[EXIT] Slot penantang di room ${cleanRoomId} dikosongkan karena memilih keluar.`);
+            io.to(cleanRoomId).emit('room_updated', serializeLobbyPublic(lobby));
+            io.to(cleanRoomId).emit('challenger_left_notification', { message: `${challengerName} telah keluar dari lobby duel.` });
+            console.log(`[EXIT] Slot penantang di room ${cleanRoomId} dikosongkan.`);
         }
     });
     
@@ -397,21 +944,33 @@ io.on('connection', (socket) => {
         });
     });
 
-    // EVENT 4: Putus Koneksi Karena Masalah Jaringan / Force Close Aplikasi (Toleransi 10 Detik)
+    // EVENT 4: Putus Koneksi -> langsung tandai offline & pause duel jika sedang bermain
     socket.on('disconnect', () => {
-      // --- SEGMEN BARU UNTUK CHAT (INSTAN) ---
-        if (socket.uid && onlineUsers[socket.uid]) {
+        if (socket.uid && onlineUsers[socket.uid] === socket.id) {
             delete onlineUsers[socket.uid];
             io.emit('list_online_users', Object.keys(onlineUsers));
             console.log(`[CHAT] User ${socket.uid} putus koneksi (OFFLINE).`);
         }
+
+        Object.values(activeLobbies).forEach((lobby) => {
+            if (!lobby || !lobby.match) return;
+            if (lobby.match.status !== 'playing' && lobby.match.status !== 'paused') return;
+            if (lobby.host?.socketId === socket.id && lobby.match.playerHealth?.[lobby.host.uid]) {
+                lobby.match.playerHealth[lobby.host.uid].connected = false;
+            }
+            if (lobby.challenger?.socketId === socket.id && lobby.match.playerHealth?.[lobby.challenger.uid]) {
+                lobby.match.playerHealth[lobby.challenger.uid].connected = false;
+            }
+        });
+
         setTimeout(() => {
             Object.keys(activeLobbies).forEach((roomId) => {
                 const lobby = activeLobbies[roomId];
-                if (!lobby) return;
+                if (!lobby || lobby.status !== 'waiting') return;
 
                 if (lobby.host && lobby.host.socketId === socket.id) {
                     if (activeLobbies[roomId] && activeLobbies[roomId].host.socketId === socket.id) {
+                        clearLobbyTimers(activeLobbies[roomId]);
                         io.to(roomId).emit('player_left_broadcast', { message: 'Host terputus, room dibubarkan otomatis!' });
                         delete activeLobbies[roomId];
                         console.log(`[SOCKET] Room ${roomId} dihapus karena Host disconnect.`);
@@ -419,7 +978,7 @@ io.on('connection', (socket) => {
                 } else if (lobby.challenger && lobby.challenger.socketId === socket.id) {
                     if (activeLobbies[roomId] && activeLobbies[roomId].challenger.socketId === socket.id) {
                         lobby.challenger = null;
-                        io.to(roomId).emit('room_updated', lobby);
+                        io.to(roomId).emit('room_updated', serializeLobbyPublic(lobby));
                         io.to(roomId).emit('challenger_left_notification', { message: 'Lawan terputus dari jaringan.' });
                         console.log(`[SOCKET] Slot penantang di room ${roomId} dikosongkan.`);
                     }

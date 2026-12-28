@@ -26,6 +26,7 @@ const MateriListPage = () => {
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [mapelFilter, setMapelFilter] = useState('Semua');
+  const [levelFilter, setLevelFilter] = useState('ALL');
 
   // State modal Buat Bab
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -153,14 +154,16 @@ const MateriListPage = () => {
     const q = search.trim().toLowerCase();
     return babItems.filter((item) => {
       const matchMapel = mapelFilter === 'Semua' || item.mapelId === mapelFilter;
+      const itemLevel = String(item.tingkat || 'semua').toLowerCase();
+      const matchLevel = levelFilter === 'ALL' || itemLevel === levelFilter;
       const matchQuery =
         !q ||
         item.judul.toLowerCase().includes(q) ||
         item.id.toLowerCase().includes(q) ||
         item.mapelId.toLowerCase().includes(q);
-      return matchMapel && matchQuery;
+      return matchMapel && matchLevel && matchQuery;
     });
-  }, [babItems, search, mapelFilter]);
+  }, [babItems, search, mapelFilter, levelFilter]);
 
   const openBabDetail = (mapelId, babId) => {
     navigate(`/admin/materi/${encodeURIComponent(mapelId)}/${encodeURIComponent(babId)}`);
@@ -205,6 +208,25 @@ const MateriListPage = () => {
               onClick={() => setMapelFilter(code)}
             >
               {code}
+            </button>
+          ))}
+        </div>
+        <div className={styles.filterGroup} role="group" aria-label="Filter kategori jalur belajar">
+          <button
+            type="button"
+            className={`${styles.filterBtn} ${levelFilter === 'ALL' ? styles.filterBtnActive : ''}`}
+            onClick={() => setLevelFilter('ALL')}
+          >
+            Semua Kategori
+          </button>
+          {ADMIN_LEVEL_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`${styles.filterBtn} ${levelFilter === opt.id ? styles.filterBtnActive : ''}`}
+              onClick={() => setLevelFilter(opt.id)}
+            >
+              {opt.id === 'semua' ? 'Umum' : opt.label.split(' ')[0]}
             </button>
           ))}
         </div>

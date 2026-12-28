@@ -14,6 +14,10 @@ import { playMessageNotificationSound } from '../utils/sound';
 import { PRESENCE_HEARTBEAT_MS } from '../utils/presence';
 import {
   getNotificationPermission,
+  getChatNotificationsEnabled,
+  setChatNotificationsEnabled as persistChatNotificationsEnabled,
+  isQuietNotificationPath,
+  NOTIF_PREF_CHANGE_EVENT,
   registerNotificationServiceWorker,
   requestBrowserNotificationPermission,
   showSystemNotification,
@@ -49,11 +53,14 @@ export const SocketProvider = ({ children }) => {
   const [notificationPermission, setNotificationPermission] = useState(
     getInitialNotificationPermission
   );
+  const [chatNotifEnabled, setChatNotifEnabledState] = useState(getChatNotificationsEnabled);
 
   const userNameRef = useRef('Siswa');
   const currentOnlineStateRef = useRef(null);
   const lastDbWriteAtRef = useRef(0);
   const activeChatRoomUidRef = useRef(null);
+  const chatNotifEnabledRef = useRef(getChatNotificationsEnabled());
+  const notifSuppressedRef = useRef(false);
   const inboxInitializedRef = useRef(false);
   const prevInboxRef = useRef({});
   const typingTimersRef = useRef(new Map());
@@ -66,18 +73,38 @@ export const SocketProvider = ({ children }) => {
     activeChatRoomUidRef.current = peerUid || null;
   }, []);
 
+  const setChatNotifEnabled = useCallback((enabled) => {
+    const next = persistChatNotificationsEnabled(enabled);
+    chatNotifEnabledRef.current = next;
+    setChatNotifEnabledState(next);
+    return next;
+  }, []);
+
+  const setNotifSuppressed = useCallback((suppressed) => {
+    notifSuppressedRef.current = Boolean(suppressed);
+  }, []);
+
   const requestNotificationPermission = useCallback(async () => {
     const result = await requestBrowserNotificationPermission();
     setNotificationPermission(result);
     return result;
   }, []);
 
-  // Daftarkan Service Worker notifikasi & sinkronkan izin + klik notifikasi ke aplikasi
+  // Daftarkan Service Worker notifikasi & sinkronkan izin + preferensi + klik notifikasi ke aplikasi
   useEffect(() => {
     registerNotificationServiceWorker();
 
     const syncPermission = () => {
       setNotificationPermission(getNotificationPermission());
+    };
+
+    const syncPref = (event) => {
+      const next =
+        typeof event?.detail?.enabled === 'boolean'
+          ? event.detail.enabled
+          : getChatNotificationsEnabled();
+      chatNotifEnabledRef.current = next;
+      setChatNotifEnabledState(next);
     };
 
     const handleSwMessage = (event) => {
@@ -93,6 +120,7 @@ export const SocketProvider = ({ children }) => {
 
     window.addEventListener('focus', syncPermission);
     document.addEventListener('visibilitychange', syncPermission);
+    window.addEventListener(NOTIF_PREF_CHANGE_EVENT, syncPref);
     const hasSw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
     if (hasSw) {
       navigator.serviceWorker.addEventListener('message', handleSwMessage);
@@ -101,6 +129,7 @@ export const SocketProvider = ({ children }) => {
     return () => {
       window.removeEventListener('focus', syncPermission);
       document.removeEventListener('visibilitychange', syncPermission);
+      window.removeEventListener(NOTIF_PREF_CHANGE_EVENT, syncPref);
       if (hasSw) {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
@@ -317,6 +346,13 @@ export const SocketProvider = ({ children }) => {
     }
 
     const triggerIncomingAlert = (entry) => {
+      // Jika notifikasi dimatikan di Pengaturan (default: mati), jangan tampilkan suara/toast/bar.
+      if (!chatNotifEnabledRef.current) return;
+
+      // Mode senyap otomatis saat berada di Materi, Quiz, atau sedang mabar.
+      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+      if (notifSuppressedRef.current || isQuietNotificationPath(currentPath)) return;
+
       const senderName = entry.lastSenderName || 'Teman';
       const preview = buildMessagePreview(entry.lastMessage || 'Pesan baru', 80);
       const isTabHidden = document.visibilityState === 'hidden';
@@ -411,6 +447,9 @@ export const SocketProvider = ({ children }) => {
         setActiveChatRoomUid,
         notificationPermission,
         requestNotificationPermission,
+        chatNotifEnabled,
+        setChatNotifEnabled,
+        setNotifSuppressed,
       }}
     >
       {children}

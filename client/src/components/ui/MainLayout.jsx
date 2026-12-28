@@ -5,6 +5,7 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import styles from './MainLayout.module.css';
 import OnboardingSurveyModal from './OnboardingSurveyModal';
 import ConfirmExitModal from './ConfirmExitModal';
+import DuelInviteModal from './DuelInviteModal';
 import { useSocket } from '../../contexts/SocketContext';
 import {
     FaHouse,
@@ -33,7 +34,7 @@ const RouteInlineFallback = () => (
 const MainLayout = ({ children }) => {
     const navigate = useNavigate();
     const location = useLocation();
-    const { totalUnreadCount = 0 } = useSocket() || {};
+    const { totalUnreadCount = 0, chatNotifEnabled = false } = useSocket() || {};
     const mainScrollRef = useRef(null);
     const exitGuardRef = useRef(null);
     const [hideBottomNav, setHideBottomNav] = useState(false);
@@ -132,6 +133,7 @@ const MainLayout = ({ children }) => {
                             const IconComponent = item.icon;
                             const isActive = activeNav === item.key;
                             const hasUnreadChat = item.key === 'forum' && totalUnreadCount > 0;
+                            const showUnreadBadge = hasUnreadChat && chatNotifEnabled;
                             return (
                                 <button
                                     key={item.key}
@@ -140,18 +142,26 @@ const MainLayout = ({ children }) => {
                                     onClick={() => handleNavClick(item.path)}
                                     title={item.title}
                                     aria-label={
-                                        hasUnreadChat
+                                        showUnreadBadge
                                             ? `${item.title} (${totalUnreadCount} pesan belum dibaca)`
-                                            : item.title
+                                            : hasUnreadChat
+                                              ? `${item.title} (ada pesan belum dibaca)`
+                                              : item.title
                                     }
                                     aria-current={isActive ? 'page' : undefined}
                                 >
                                     <span className={styles.navIconWrap}>
                                         <IconComponent
-                                            className={`${styles.navIcon} ${hasUnreadChat ? styles.loveVibrate : ''}`}
+                                            className={`${styles.navIcon} ${
+                                                showUnreadBadge
+                                                    ? styles.loveVibrate
+                                                    : hasUnreadChat
+                                                      ? styles.loveUnreadStatic
+                                                      : ''
+                                            }`}
                                             aria-hidden="true"
                                         />
-                                        {hasUnreadChat && (
+                                        {showUnreadBadge && (
                                             <span className={styles.navUnreadBadge} aria-hidden="true">
                                                 {totalUnreadCount > 99 ? '99+' : totalUnreadCount}
                                             </span>
@@ -177,6 +187,9 @@ const MainLayout = ({ children }) => {
 
             {/* --- OVERLAY SURVEI ONBOARDING (SETELAH DAFTAR) --- */}
             <OnboardingSurveyModal />
+
+            {/* --- POP-UP UNDANGAN DUEL 1V1 REAL-TIME --- */}
+            <DuelInviteModal />
         </div>
     );
 };
