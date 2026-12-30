@@ -95,7 +95,7 @@ const resolveDuelQuestionShape = (rawItem, idx) => {
   };
 };
 
-const shuffleArray = (arr) => {
+export const shuffleArray = (arr) => {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -103,6 +103,27 @@ const shuffleArray = (arr) => {
   }
   return copy;
 };
+
+const shuffleChoiceQuestion = (q) => {
+  if (!q || q.inputType !== 'choice' || !Array.isArray(q.options) || q.options.length < 2) {
+    return q;
+  }
+  const correctIdx = Number(q.correctAnswer);
+  if (!Number.isInteger(correctIdx) || correctIdx < 0 || correctIdx >= q.options.length) {
+    return q;
+  }
+  const tagged = q.options.map((text, idx) => ({ text, isCorrect: idx === correctIdx }));
+  const shuffled = shuffleArray(tagged);
+  const newCorrectIdx = shuffled.findIndex((item) => item.isCorrect);
+  return {
+    ...q,
+    options: shuffled.map((item) => item.text),
+    correctAnswer: String(newCorrectIdx >= 0 ? newCorrectIdx : 0),
+  };
+};
+
+export const shuffleDuelQuestions = (questions = []) =>
+  shuffleArray(questions.map((q) => shuffleChoiceQuestion(q)));
 
 /**
  * Ambil daftar mapel yang tersedia di koleksi `quiz` (digabung dengan default).
@@ -150,9 +171,11 @@ export const fetchDuelQuestionsForMatch = async ({ mapelId, level, count = 5 }) 
     throw new Error(`Belum ada paket soal untuk kategori ini di mapel ${cleanMapelId}.`);
   }
 
+  const shuffledPakets = shuffleArray(matchingPakets);
   const pool = [];
+  const seenQuestions = new Set();
   const allSets = await Promise.all(
-    matchingPakets.map(async (paket) => {
+    shuffledPakets.map(async (paket) => {
       try {
         const snap = await getDocs(collection(db, 'quiz', cleanMapelId, paket.id));
         const items = [];
@@ -160,19 +183,23 @@ export const fetchDuelQuestionsForMatch = async ({ mapelId, level, count = 5 }) 
           const qDoc = d.data() || {};
           if (!isQuizActive(qDoc)) return;
           const soalArr = Array.isArray(qDoc.soal) ? qDoc.soal : [];
-          soalArr.forEach((s) => items.push(s));
+          shuffleArray(soalArr).forEach((s) => items.push(s));
         });
-        return items;
+        return shuffleArray(items);
       } catch {
         return [];
       }
     })
   );
 
-  allSets.forEach((arr) => {
+  shuffleArray(allSets).forEach((arr) => {
     arr.forEach((raw, idx) => {
       const shaped = resolveDuelQuestionShape(raw, pool.length + idx);
-      if (shaped) pool.push(shaped);
+      if (!shaped) return;
+      const key = normalizeDuelAnswer(shaped.question);
+      if (key && seenQuestions.has(key)) return;
+      if (key) seenQuestions.add(key);
+      pool.push(shaped);
     });
   });
 
@@ -182,5 +209,5 @@ export const fetchDuelQuestionsForMatch = async ({ mapelId, level, count = 5 }) 
     );
   }
 
-  return shuffleArray(pool).slice(0, safeCount);
+  return shuffleDuelQuestions(shuffleArray(pool).slice(0, safeCount));
 };

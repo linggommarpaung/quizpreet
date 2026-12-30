@@ -1,22 +1,24 @@
 // client/src/pages/admin/AdminDashboard.jsx
-// Halaman utama Admin Panel: grid statistik, grafik interaktif (SVG responsif),
-// kontrol cepat aplikasi, dan daftar aktivitas terbaru menggunakan data dummy lokal.
+// Halaman utama Admin Panel: KPI real-time, grafik Total & Pengguna Aktif real-time dari Firestore,
+// kontrol cepat sistem (Maintenance, Pendaftaran Baru, Chat Global), dan riwayat aktivitas real dari Firestore.
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { collection, onSnapshot } from 'firebase/firestore';
 import toast from 'react-hot-toast';
+import { db } from '../../config/firebaseConfig';
+import { ADMIN_KPIS, SUBJECT_STATS_DATA } from '../../data/adminDummyData';
+import { useAppSettings } from '../../contexts/AppSettingsContext';
+import { useSocket } from '../../contexts/SocketContext';
 import {
-  ADMIN_KPIS,
-  WEEKLY_ACTIVITY_DATA,
-  SUBJECT_STATS_DATA,
-  INITIAL_SYSTEM_CONTROLS,
-  INITIAL_RECENT_ACTIVITIES,
-} from '../../data/adminDummyData';
+  SYSTEM_CONTROL_META,
+  subscribeAdminActivityLog,
+  formatRelativeTimeId,
+} from '../../services/appSettingsService';
 import { fetchMateriSummaryStats, formatFirestoreError } from '../../services/materiAdminService';
-import {
-  fetchUsersSummaryStats,
-  formatUserFirestoreError,
-} from '../../services/userAdminService';
+import { fetchQuizSummaryStats, formatQuizFirestoreError } from '../../services/quizAdminService';
+import { formatUserFirestoreError } from '../../services/userAdminService';
+import { isUserPresenceOnline, toPresenceMillis } from '../../utils/presence';
 import styles from './AdminDashboard.module.css';
 import {
   FaUsers,
@@ -27,6 +29,8 @@ import {
   FaChartLine,
   FaSliders,
   FaClockRotateLeft,
+  FaUserPlus,
+  FaScrewdriverWrench,
 } from 'react-icons/fa6';
 
 const KPI_ICONS = {
@@ -36,11 +40,74 @@ const KPI_ICONS = {
   'total-quiz': FaCircleQuestion,
 };
 
+const DAY_SHORT_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const formatNumber = (num) => new Intl.NumberFormat('id-ID').format(num);
 
-// Grafik Area/Garis SVG responsif dengan tooltip hover/klik
-const ActivityLineChart = ({ data }) => {
+const buildLast7DaysUserChart = (users = [], onlineUserIds = [], nowMs = Date.now()) => {
+  const today = new Date(nowMs);
+  today.setHours(0, 0, 0, 0);
+  const todayStartMs = today.getTime();
+
+  const userTimestamps = users.map((u) => {
+    const createdAtMs = toPresenceMillis(u.createdAt);
+    const lastSeenMs = toPresenceMillis(u.lastSeen || u.lastSeenMs);
+    const isOnlineNow = isUserPresenceOnline(u, onlineUserIds, nowMs);
+    return { createdAtMs, lastSeenMs, isOnlineNow };
+  });
+
+  const liveOnlineCount = userTimestamps.filter((u) => u.isOnlineNow).length;
+
+  const points = [];
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const dayStartMs = todayStartMs - offset * DAY_MS;
+    const dayEndMs = dayStartMs + DAY_MS - 1;
+    const d = new Date(dayStartMs);
+    const isToday = offset === 0;
+    const label = isToday ? 'Hari ini' : `${DAY_SHORT_ID[d.getDay()]} ${d.getDate()}`;
+
+    const total = userTimestamps.filter(
+      (u) => u.createdAtMs === 0 || u.createdAtMs <= dayEndMs
+    ).length;
+
+    const activeCount = userTimestamps.filter((u) => {
+      if (isToday && u.isOnlineNow) return true;
+      return u.lastSeenMs >= dayStartMs && u.lastSeenMs <= dayEndMs;
+    }).length;
+
+    points.push({
+      key: `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`,
+      day: label,
+      shortDay: isToday ? 'Hari ini' : DAY_SHORT_ID[d.getDay()],
+      total,
+      aktif: isToday ? Math.max(activeCount, liveOnlineCount) : activeCount,
+      isToday,
+    });
+  }
+
+  return { points, liveOnlineCount };
+};
+
+// Grafik Area/Garis SVG responsif: Total Pengguna & Pengguna Aktif (real-time Firestore)
+const ActivityLineChart = ({ data, liveOnlineCount = 0, loading = false, error = '' }) => {
   const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  if (loading) {
+    return (
+      <div className={styles.chartWrap}>
+        <p className={styles.panelSub}>Menyinkronkan grafik pengguna real-time dari Firestore...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className={styles.chartWrap}>
+        <p className={styles.panelSub}>{error}</p>
+      </div>
+    );
+  }
 
   const width = 640;
   const height = 220;
@@ -48,7 +115,8 @@ const ActivityLineChart = ({ data }) => {
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
 
-  const maxVal = Math.max(...data.flatMap((d) => [d.aktif, d.kuis])) * 1.15;
+  const rawMax = Math.max(1, ...data.flatMap((d) => [d.total, d.aktif]));
+  const maxVal = Math.max(4, Math.ceil(rawMax * 1.18));
   const stepX = data.length > 1 ? plotW / (data.length - 1) : plotW;
 
   const toX = (i) => pad.left + i * stepX;
@@ -59,11 +127,13 @@ const ActivityLineChart = ({ data }) => {
       .map((d, i) => `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(1)} ${toY(d[key]).toFixed(1)}`)
       .join(' ');
 
-  const kuisLine = buildPath('kuis');
+  const totalLine = buildPath('total');
   const aktifLine = buildPath('aktif');
-  const kuisArea = `${kuisLine} L ${toX(data.length - 1).toFixed(1)} ${(pad.top + plotH).toFixed(1)} L ${toX(0).toFixed(1)} ${(pad.top + plotH).toFixed(1)} Z`;
+  const totalArea = `${totalLine} L ${toX(data.length - 1).toFixed(1)} ${(pad.top + plotH).toFixed(1)} L ${toX(0).toFixed(1)} ${(pad.top + plotH).toFixed(1)} Z`;
 
-  const gridTicks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(maxVal * t));
+  const gridTicks = Array.from(
+    new Set([0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(maxVal * t)))
+  );
   const activePoint = hoveredIdx !== null ? data[hoveredIdx] : data[data.length - 1];
 
   return (
@@ -72,36 +142,41 @@ const ActivityLineChart = ({ data }) => {
         <div className={styles.legendGroup}>
           <span className={styles.legendItem}>
             <span className={`${styles.legendSwatch} ${styles.swatchQuiz}`} />
-            Kuis Selesai
+            Total Pengguna
           </span>
           <span className={styles.legendItem}>
             <span className={`${styles.legendSwatch} ${styles.swatchUsers}`} />
             Pengguna Aktif
           </span>
+          <span className={styles.liveTag}>
+            <span className={styles.liveDot} aria-hidden="true" />
+            Live: {formatNumber(liveOnlineCount)} online
+          </span>
         </div>
-        <div className={styles.chartReadout}>
-          <strong>{activePoint.day}</strong>
-          <span aria-hidden="true">·</span>
-          <span>{formatNumber(activePoint.kuis)} kuis</span>
-          <span aria-hidden="true">·</span>
-          <span>{formatNumber(activePoint.aktif)} aktif</span>
-        </div>
+        {activePoint && (
+          <div className={styles.chartReadout}>
+            <strong>{activePoint.day}</strong>
+            <span aria-hidden="true">·</span>
+            <span>{formatNumber(activePoint.total)} total</span>
+            <span aria-hidden="true">·</span>
+            <span>{formatNumber(activePoint.aktif)} aktif</span>
+          </div>
+        )}
       </div>
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className={styles.lineChartSvg}
         role="img"
-        aria-label="Grafik aktivitas mingguan kuis selesai dan pengguna aktif"
+        aria-label="Grafik real-time total pengguna dan pengguna aktif selama 7 hari terakhir"
       >
         <defs>
-          <linearGradient id="qpAdminQuizFill" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="qpAdminUsersFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--primary-color)" stopOpacity="0.22" />
             <stop offset="100%" stopColor="var(--primary-color)" stopOpacity="0.01" />
           </linearGradient>
         </defs>
 
-        {/* Garis grid horizontal */}
         {gridTicks.map((tick) => {
           const y = toY(tick);
           return (
@@ -120,20 +195,16 @@ const ActivityLineChart = ({ data }) => {
           );
         })}
 
-        {/* Area & Garis Kuis */}
-        <path d={kuisArea} fill="url(#qpAdminQuizFill)" />
-        <path d={kuisLine} fill="none" className={styles.quizLine} />
-
-        {/* Garis Pengguna Aktif */}
+        <path d={totalArea} fill="url(#qpAdminUsersFill)" />
+        <path d={totalLine} fill="none" className={styles.quizLine} />
         <path d={aktifLine} fill="none" className={styles.usersLine} />
 
-        {/* Indikator Hover & Label Hari */}
         {data.map((d, i) => {
           const x = toX(i);
           const isHovered = hoveredIdx === i;
           return (
             <g
-              key={d.day}
+              key={d.key}
               onMouseEnter={() => setHoveredIdx(i)}
               onMouseLeave={() => setHoveredIdx(null)}
               onClick={() => setHoveredIdx(i)}
@@ -157,7 +228,7 @@ const ActivityLineChart = ({ data }) => {
               )}
               <circle
                 cx={x}
-                cy={toY(d.kuis)}
+                cy={toY(d.total)}
                 r={isHovered ? 5.5 : 3.5}
                 className={styles.quizDot}
               />
@@ -173,7 +244,7 @@ const ActivityLineChart = ({ data }) => {
                 textAnchor="middle"
                 className={`${styles.axisLabel} ${isHovered ? styles.axisLabelActive : ''}`}
               >
-                {d.day}
+                {d.shortDay}
               </text>
             </g>
           );
@@ -183,7 +254,7 @@ const ActivityLineChart = ({ data }) => {
   );
 };
 
-// Grafik Batang Horizontal per Mata Pelajaran (jumlah materi real dari Firestore)
+// Grafik Batang Horizontal per Mata Pelajaran (jumlah materi & kuis real dari Firestore)
 const SubjectBarChart = ({ data, useMateriBars }) => {
   const safeData = data.length > 0 ? data : [];
   const maxVal = Math.max(
@@ -210,7 +281,7 @@ const SubjectBarChart = ({ data, useMateriBars }) => {
               <span className={styles.barLabel}>{item.subject}</span>
               <span className={styles.barStats}>
                 {useMateriBars
-                  ? `${formatNumber(item.babCount)} bab · ${formatNumber(item.materiCount)} materi (${formatNumber(item.aktifCount)} aktif)`
+                  ? `${formatNumber(item.babCount)} bab · ${formatNumber(item.materiCount)} materi · ${formatNumber(item.quizCount || 0)} kuis (${formatNumber(item.paketCount || 0)} paket)`
                   : `${formatNumber(item.percobaan)} percobaan · Rata-rata ${item.rataSkor}`}
               </span>
             </div>
@@ -226,8 +297,19 @@ const SubjectBarChart = ({ data, useMateriBars }) => {
 
 const AdminDashboard = () => {
   const navigate = useNavigate();
+  const { controls: systemControls, settingsLoading, updateControl } = useAppSettings() || {};
+  const { onlineUserIds = [] } = useSocket() || {};
+
   const [chartTab, setChartTab] = useState('mingguan'); // 'mingguan' | 'mapel'
-  const [controls, setControls] = useState(INITIAL_SYSTEM_CONTROLS);
+  const [savingControlId, setSavingControlId] = useState(null);
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
+
+  const [liveUsers, setLiveUsers] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(true);
+  const [usersError, setUsersError] = useState('');
+  const [adminLogs, setAdminLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(true);
+
   const [materiStats, setMateriStats] = useState({
     loading: true,
     error: '',
@@ -239,23 +321,68 @@ const AdminDashboard = () => {
     perMapel: [],
   });
 
-  const [usersStats, setUsersStats] = useState({
+  const [quizStats, setQuizStats] = useState({
     loading: true,
     error: '',
-    totalUsers: 0,
-    onlineUsers: 0,
-    adminCount: 0,
-    regularCount: 0,
-    verifiedCount: 0,
-    newThisWeek: 0,
+    totalMapel: 0,
+    totalPaket: 0,
+    totalQuiz: 0,
+    totalAktif: 0,
+    totalDraft: 0,
+    perMapel: [],
   });
 
+  // Perbarui evaluasi status online & timestamp relatif secara berkala
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPresenceNow(Date.now());
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Langganan real-time seluruh koleksi users untuk KPI, grafik 7 hari, dan histori pendaftaran
+  useEffect(() => {
+    setUsersLoading(true);
+    const unsubUsers = onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        setLiveUsers(list);
+        setUsersError('');
+        setUsersLoading(false);
+      },
+      (err) => {
+        console.error('Gagal menyinkronkan pengguna secara real-time:', err);
+        setUsersError(formatUserFirestoreError(err, 'Gagal memuat statistik pengguna.'));
+        setUsersLoading(false);
+      }
+    );
+
+    return () => unsubUsers();
+  }, []);
+
+  // Langganan real-time riwayat perubahan kontrol admin
+  useEffect(() => {
+    setLogsLoading(true);
+    const unsubLogs = subscribeAdminActivityLog(
+      (items) => {
+        setAdminLogs(items);
+        setLogsLoading(false);
+      },
+      () => {
+        setLogsLoading(false);
+      }
+    );
+    return () => unsubLogs();
+  }, []);
+
+  // Muat ringkasan statistik materi & kuis dari Firestore
   useEffect(() => {
     let active = true;
-    const loadDashboardStats = async () => {
-      const [materiResult, usersResult] = await Promise.allSettled([
+    const loadContentStats = async () => {
+      const [materiResult, quizResult] = await Promise.allSettled([
         fetchMateriSummaryStats(),
-        fetchUsersSummaryStats(),
+        fetchQuizSummaryStats(),
       ]);
       if (!active) return;
 
@@ -274,27 +401,95 @@ const AdminDashboard = () => {
         }));
       }
 
-      if (usersResult.status === 'fulfilled') {
-        setUsersStats({
+      if (quizResult.status === 'fulfilled') {
+        setQuizStats({
           loading: false,
           error: '',
-          ...usersResult.value,
+          ...quizResult.value,
         });
       } else {
-        console.error('Gagal memuat statistik pengguna:', usersResult.reason);
-        setUsersStats((prev) => ({
+        console.error('Gagal memuat statistik quiz:', quizResult.reason);
+        setQuizStats((prev) => ({
           ...prev,
           loading: false,
-          error: formatUserFirestoreError(usersResult.reason, 'Gagal memuat statistik pengguna.'),
+          error: formatQuizFirestoreError(quizResult.reason, 'Gagal memuat statistik quiz.'),
         }));
       }
     };
 
-    loadDashboardStats();
+    loadContentStats();
     return () => {
       active = false;
     };
   }, []);
+
+  // Hitung KPI pengguna & data grafik real-time
+  const usersStats = useMemo(() => {
+    const today = new Date(presenceNow);
+    today.setHours(0, 0, 0, 0);
+    const weekStartMs = today.getTime() - 6 * DAY_MS;
+
+    let onlineUsers = 0;
+    let adminCount = 0;
+    let verifiedCount = 0;
+    let newThisWeek = 0;
+
+    liveUsers.forEach((u) => {
+      if (isUserPresenceOnline(u, onlineUserIds, presenceNow)) onlineUsers += 1;
+      if (u.role === 'admin') adminCount += 1;
+      if (u.emailVerified) verifiedCount += 1;
+      const createdAtMs = toPresenceMillis(u.createdAt);
+      if (createdAtMs >= weekStartMs) newThisWeek += 1;
+    });
+
+    return {
+      loading: usersLoading,
+      error: usersError,
+      totalUsers: liveUsers.length,
+      onlineUsers,
+      adminCount,
+      verifiedCount,
+      newThisWeek,
+    };
+  }, [liveUsers, onlineUserIds, presenceNow, usersLoading, usersError]);
+
+  const weeklyChart = useMemo(
+    () => buildLast7DaysUserChart(liveUsers, onlineUserIds, presenceNow),
+    [liveUsers, onlineUserIds, presenceNow]
+  );
+
+  // Gabungkan riwayat real Firestore: perubahan pengaturan admin + pendaftaran pengguna terbaru
+  const recentActivities = useMemo(() => {
+    const settingEntries = adminLogs.map((log) => ({
+      id: log.id,
+      title: log.title,
+      meta: `${log.meta} · ${formatRelativeTimeId(log.createdAtMs, presenceNow)}`,
+      type: log.type || 'setting',
+      createdAtMs: log.createdAtMs || 0,
+    }));
+
+    const userEntries = liveUsers
+      .map((u) => {
+        const createdAtMs = toPresenceMillis(u.createdAt);
+        if (!createdAtMs) return null;
+        const displayName = u.name || u.username || u.email || 'Pengguna';
+        const roleLabel = u.role === 'admin' ? 'Admin' : 'Pengguna baru';
+        return {
+          id: `user-join-${u.id}`,
+          title: `${displayName} bergabung di QuizPride`,
+          meta: `${roleLabel} · ${formatRelativeTimeId(createdAtMs, presenceNow)}`,
+          type: 'user',
+          createdAtMs,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, 8);
+
+    return [...settingEntries, ...userEntries]
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, 10);
+  }, [adminLogs, liveUsers, presenceNow]);
 
   const kpiCards = ADMIN_KPIS.map((kpi) => {
     if (kpi.id === 'total-users') {
@@ -348,8 +543,36 @@ const AdminDashboard = () => {
         ...kpi,
         value: usersStats.onlineUsers,
         displayValue: formatNumber(usersStats.onlineUsers),
-        delta: `${formatNumber(usersStats.verifiedCount)} akun terverifikasi`,
+        delta: `Online live · ${formatNumber(usersStats.verifiedCount)} terverifikasi`,
         trend: usersStats.onlineUsers > 0 ? 'up' : 'neutral',
+      };
+    }
+
+    if (kpi.id === 'total-quiz') {
+      if (quizStats.loading) {
+        return {
+          ...kpi,
+          value: null,
+          displayValue: '...',
+          delta: 'Menyinkronkan Firestore...',
+          trend: 'neutral',
+        };
+      }
+      if (quizStats.error) {
+        return {
+          ...kpi,
+          value: null,
+          displayValue: '—',
+          delta: 'Gagal memuat data',
+          trend: 'neutral',
+        };
+      }
+      return {
+        ...kpi,
+        value: quizStats.totalQuiz,
+        displayValue: formatNumber(quizStats.totalQuiz),
+        delta: `${formatNumber(quizStats.totalPaket)} paket · ${formatNumber(quizStats.totalMapel)} mapel (${formatNumber(quizStats.totalAktif)} aktif)`,
+        trend: quizStats.totalQuiz > 0 ? 'up' : 'neutral',
       };
     }
 
@@ -381,21 +604,61 @@ const AdminDashboard = () => {
     };
   });
 
-  const liveMapelChartData = materiStats.perMapel.map((m) => ({
-    subject: `${m.mapelNama} (${m.mapelId})`,
-    babCount: m.babCount,
-    materiCount: m.materiCount,
-    aktifCount: m.aktifCount,
-  }));
+  const liveMapelChartData = (() => {
+    const mapById = new Map();
+    materiStats.perMapel.forEach((m) => {
+      mapById.set(m.mapelId, {
+        mapelId: m.mapelId,
+        subject: `${m.mapelNama} (${m.mapelId})`,
+        babCount: m.babCount,
+        materiCount: m.materiCount,
+        aktifCount: m.aktifCount,
+        paketCount: 0,
+        quizCount: 0,
+      });
+    });
+    quizStats.perMapel.forEach((q) => {
+      const existing = mapById.get(q.mapelId);
+      if (existing) {
+        existing.paketCount = q.paketCount;
+        existing.quizCount = q.quizCount;
+      } else {
+        mapById.set(q.mapelId, {
+          mapelId: q.mapelId,
+          subject: `${q.mapelNama} (${q.mapelId})`,
+          babCount: 0,
+          materiCount: 0,
+          aktifCount: 0,
+          paketCount: q.paketCount,
+          quizCount: q.quizCount,
+        });
+      }
+    });
+    return Array.from(mapById.values());
+  })();
 
-  const handleToggleControl = (id) => {
-    const target = controls.find((ctrl) => ctrl.id === id);
-    if (!target) return;
-    const nextEnabled = !target.enabled;
-    setControls((prev) =>
-      prev.map((ctrl) => (ctrl.id === id ? { ...ctrl, enabled: nextEnabled } : ctrl))
-    );
-    toast.success(`${target.title} ${nextEnabled ? 'diaktifkan' : 'dinonaktifkan'} (mode dummy).`);
+  const handleToggleControl = async (id) => {
+    const meta = SYSTEM_CONTROL_META.find((item) => item.id === id);
+    if (!meta || savingControlId) return;
+    const currentVal = Boolean(systemControls?.[id]);
+    const nextVal = !currentVal;
+
+    setSavingControlId(id);
+    try {
+      await updateControl(id, nextVal);
+      toast.success(
+        `${meta.title} ${nextVal ? 'diaktifkan' : 'dinonaktifkan'} dan langsung berlaku.`
+      );
+    } catch (err) {
+      console.error('Gagal memperbarui kontrol sistem:', err);
+      toast.error(
+        err?.code === 'permission-denied'
+          ? 'Izin admin ditolak saat menyimpan pengaturan.'
+          : 'Gagal menyimpan perubahan pengaturan.'
+      );
+    } finally {
+      setSavingControlId(null);
+    }
   };
 
   return (
@@ -405,7 +668,7 @@ const AdminDashboard = () => {
         <div>
           <h1 className={styles.heading}>Ringkasan QuizPride</h1>
           <p className={styles.subheading}>
-            Pantau statistik utama dan kelola aplikasi dengan cepat. Data Pengguna dan Materi sudah tersinkronisasi langsung dengan Firestore.
+            Pantau statistik pengguna real-time, grafik aktivitas, kontrol sistem, dan riwayat langsung dari Firestore.
           </p>
         </div>
       </section>
@@ -417,15 +680,19 @@ const AdminDashboard = () => {
           const targetRoute =
             kpi.id === 'total-materi'
               ? '/admin/materi'
-              : kpi.id === 'total-users' || kpi.id === 'active-users'
-                ? '/admin/administrator'
-                : null;
+              : kpi.id === 'total-quiz'
+                ? '/admin/quiz'
+                : kpi.id === 'total-users' || kpi.id === 'active-users'
+                  ? '/admin/administrator'
+                  : null;
           const linkTitle =
             targetRoute === '/admin/materi'
               ? 'Buka halaman kelola materi'
-              : targetRoute === '/admin/administrator'
-                ? 'Buka halaman manajemen pengguna'
-                : undefined;
+              : targetRoute === '/admin/quiz'
+                ? 'Buka halaman kelola quiz'
+                : targetRoute === '/admin/administrator'
+                  ? 'Buka halaman manajemen pengguna'
+                  : undefined;
           return (
             <article
               key={kpi.id}
@@ -459,8 +726,8 @@ const AdminDashboard = () => {
             </h2>
             <p className={styles.panelSub}>
               {chartTab === 'mingguan'
-                ? 'Tren pengguna aktif dan kuis selesai selama 7 hari terakhir (dummy)'
-                : 'Jumlah bab dan materi per mata pelajaran dari Firestore'}
+                ? 'Pertumbuhan total pengguna & pengguna aktif selama 7 hari terakhir (real-time Firestore)'
+                : 'Jumlah bab, materi, paket, dan kuis per mata pelajaran dari Firestore'}
             </p>
           </div>
           <div className={styles.segmentedTabs} role="tablist" aria-label="Pilih tampilan grafik">
@@ -486,10 +753,15 @@ const AdminDashboard = () => {
         </div>
 
         {chartTab === 'mingguan' ? (
-          <ActivityLineChart data={WEEKLY_ACTIVITY_DATA} />
-        ) : materiStats.loading ? (
-          <p className={styles.panelSub}>Memuat data materi per mapel...</p>
-        ) : materiStats.error ? (
+          <ActivityLineChart
+            data={weeklyChart.points}
+            liveOnlineCount={weeklyChart.liveOnlineCount}
+            loading={usersLoading}
+            error={usersError}
+          />
+        ) : materiStats.loading && quizStats.loading ? (
+          <p className={styles.panelSub}>Memuat data materi &amp; kuis per mapel...</p>
+        ) : materiStats.error && quizStats.error ? (
           <p className={styles.panelSub}>{materiStats.error}</p>
         ) : (
           <SubjectBarChart
@@ -508,29 +780,45 @@ const AdminDashboard = () => {
                 <FaSliders className={styles.panelTitleIcon} aria-hidden="true" />
                 <span>Kontrol Cepat</span>
               </h2>
-              <p className={styles.panelSub}>Sakelar fitur utama aplikasi (simulasi dummy)</p>
+              <p className={styles.panelSub}>
+                Tersinkronisasi real-time ke seluruh pengguna melalui Firestore
+              </p>
             </div>
           </div>
 
           <div className={styles.controlList}>
-            {controls.map((ctrl) => (
-              <div key={ctrl.id} className={styles.controlRow}>
-                <div className={styles.controlCopy}>
-                  <span className={styles.controlTitle}>{ctrl.title}</span>
-                  <span className={styles.controlDesc}>{ctrl.description}</span>
+            {SYSTEM_CONTROL_META.map((ctrl) => {
+              const enabled = Boolean(systemControls?.[ctrl.id]);
+              const isBusy = savingControlId === ctrl.id || settingsLoading;
+              const isWarningActive = ctrl.id === 'maintenanceMode' && enabled;
+
+              return (
+                <div key={ctrl.id} className={styles.controlRow}>
+                  <div className={styles.controlCopy}>
+                    <span className={styles.controlTitle}>
+                      {ctrl.title}
+                      {isWarningActive && (
+                        <span className={styles.warningPill}>Aktif</span>
+                      )}
+                    </span>
+                    <span className={styles.controlDesc}>{ctrl.description}</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    aria-label={ctrl.title}
+                    disabled={isBusy}
+                    onClick={() => handleToggleControl(ctrl.id)}
+                    className={`${styles.switchBtn} ${enabled ? styles.switchOn : ''} ${
+                      isWarningActive ? styles.switchWarning : ''
+                    } ${isBusy ? styles.switchBusy : ''}`}
+                  >
+                    <span className={styles.switchThumb} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={ctrl.enabled}
-                  aria-label={ctrl.title}
-                  onClick={() => handleToggleControl(ctrl.id)}
-                  className={`${styles.switchBtn} ${ctrl.enabled ? styles.switchOn : ''}`}
-                >
-                  <span className={styles.switchThumb} />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className={styles.quickLinks}>
@@ -560,18 +848,39 @@ const AdminDashboard = () => {
                 <FaClockRotateLeft className={styles.panelTitleIcon} aria-hidden="true" />
                 <span>Aktivitas Terbaru</span>
               </h2>
-              <p className={styles.panelSub}>Ringkasan kejadian terbaru di aplikasi</p>
+              <p className={styles.panelSub}>
+                Riwayat real-time perubahan pengaturan &amp; pendaftaran pengguna
+              </p>
             </div>
           </div>
 
-          <ul className={styles.activityList}>
-            {INITIAL_RECENT_ACTIVITIES.map((act) => (
-              <li key={act.id} className={styles.activityItem}>
-                <span className={styles.activityTitle}>{act.title}</span>
-                <span className={styles.activityMeta}>{act.meta}</span>
-              </li>
-            ))}
-          </ul>
+          {logsLoading && usersLoading ? (
+            <p className={styles.panelSub}>Memuat riwayat aktivitas dari Firestore...</p>
+          ) : recentActivities.length === 0 ? (
+            <p className={styles.panelSub}>Belum ada aktivitas tercatat di Firestore.</p>
+          ) : (
+            <ul className={styles.activityList}>
+              {recentActivities.map((act) => {
+                const Icon = act.type === 'user' ? FaUserPlus : FaScrewdriverWrench;
+                return (
+                  <li key={act.id} className={styles.activityItemRow}>
+                    <span
+                      className={`${styles.activityIconWrap} ${
+                        act.type === 'user' ? styles.activityIconUser : styles.activityIconSetting
+                      }`}
+                      aria-hidden="true"
+                    >
+                      <Icon size={12} />
+                    </span>
+                    <div className={styles.activityItemBody}>
+                      <span className={styles.activityTitle}>{act.title}</span>
+                      <span className={styles.activityMeta}>{act.meta}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       </div>
     </div>

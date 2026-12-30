@@ -85,6 +85,22 @@ export const formatPaketShortCode = (paket) => {
   return `Q${nomor}`;
 };
 
+const LEVEL_SORT_ORDER = {
+  semua: 0,
+  fondasi: 1,
+  eksplorasi: 2,
+  masteri: 3,
+};
+
+export const sortPaketItems = (items) =>
+  [...items].sort((a, b) => {
+    if (a.mapelId !== b.mapelId) return String(a.mapelId || '').localeCompare(String(b.mapelId || ''));
+    const lvlA = LEVEL_SORT_ORDER[normalizeAdminLevel(a.tingkat)] ?? 99;
+    const lvlB = LEVEL_SORT_ORDER[normalizeAdminLevel(b.tingkat)] ?? 99;
+    if (lvlA !== lvlB) return lvlA - lvlB;
+    return (Number(a.nomor) || 0) - (Number(b.nomor) || 0);
+  });
+
 // Ambil semua dokumen mapel beserta paketList dari koleksi `quiz`
 export const fetchAllMapelPaket = async () => {
   const snap = await getDocs(collection(db, 'quiz'));
@@ -110,12 +126,7 @@ export const fetchAllMapelPaket = async () => {
     });
   });
 
-  results.sort((a, b) => {
-    if (a.mapelId !== b.mapelId) return a.mapelId.localeCompare(b.mapelId);
-    return a.nomor - b.nomor;
-  });
-
-  return results;
+  return sortPaketItems(results);
 };
 
 // Ambil info 1 paket spesifik dari dokumen `quiz/{mapelId}`
@@ -162,26 +173,42 @@ export const createPaket = async ({ mapelId, judul, nomor, tingkat = 'semua' }) 
   const existingData = mapelSnap.exists() ? mapelSnap.data() || {} : {};
   const existingList = Array.isArray(existingData.paketList) ? existingData.paketList : [];
 
+  const safeTingkat = normalizeAdminLevel(tingkat);
+  const sameCategoryList = existingList.filter(
+    (p) => normalizeAdminLevel(p?.tingkat) === safeTingkat
+  );
+
   const parsedNomor = Number(nomor);
   const nextNomor =
     Number.isInteger(parsedNomor) && parsedNomor > 0
       ? parsedNomor
-      : existingList.reduce((max, p) => Math.max(max, Number(p.nomor) || 0), 0) + 1;
+      : sameCategoryList.reduce((max, p) => Math.max(max, Number(p.nomor) || 0), 0) + 1;
 
-  const paketId = `paket ${nextNomor}`;
-  if (existingList.some((p) => p.id === paketId)) {
-    throw new Error(`${paketId} sudah ada pada mapel ${cleanMapelId}.`);
+  // Gunakan paketId terpisah per kategori agar paket antar kategori tidak saling bertabrakan
+  const paketId = `${safeTingkat} paket ${nextNomor}`;
+  if (
+    existingList.some((p) => p?.id === paketId) ||
+    sameCategoryList.some((p) => (Number(p?.nomor) || 0) === nextNomor)
+  ) {
+    throw new Error(
+      `Paket ${nextNomor} untuk kategori "${safeTingkat}" sudah ada pada mapel ${cleanMapelId}.`
+    );
   }
 
   const newPaket = {
     id: paketId,
     nomor: nextNomor,
     judul: cleanJudul,
-    tingkat: normalizeAdminLevel(tingkat),
+    tingkat: safeTingkat,
     createdAt: new Date().toISOString(),
   };
 
-  const nextList = [...existingList, newPaket].sort((a, b) => (a.nomor || 0) - (b.nomor || 0));
+  const nextList = [...existingList, newPaket].sort((a, b) => {
+    const lvlA = LEVEL_SORT_ORDER[normalizeAdminLevel(a?.tingkat)] ?? 99;
+    const lvlB = LEVEL_SORT_ORDER[normalizeAdminLevel(b?.tingkat)] ?? 99;
+    if (lvlA !== lvlB) return lvlA - lvlB;
+    return (Number(a?.nomor) || 0) - (Number(b?.nomor) || 0);
+  });
 
   await setDoc(
     mapelRef,
@@ -523,7 +550,7 @@ export const fetchPaketListWithQuizCount = async (mapelId, level = null) => {
     })
   );
 
-  return enriched.sort((a, b) => a.nomor - b.nomor);
+  return sortPaketItems(enriched);
 };
 
 // Pesan error ramah untuk izin Firestore

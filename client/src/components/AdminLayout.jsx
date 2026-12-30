@@ -5,6 +5,8 @@
 import React, { useState, useEffect } from 'react';
 import { Navigate, Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useAppSettings } from '../contexts/AppSettingsContext';
+import { MaintenanceBanner } from './ui/MaintenanceScreen';
 import ThemeSwitcher from './ThemeSwitcher';
 import styles from './AdminLayout.module.css';
 import {
@@ -51,6 +53,7 @@ const getPageTitle = (pathname) => {
 
 const AdminLayout = () => {
   const { currentUser, loading, signOut } = useAuth();
+  const { maintenanceMode } = useAppSettings() || {};
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const location = useLocation();
@@ -123,6 +126,8 @@ const AdminLayout = () => {
           </div>
         </div>
       </header>
+
+      {maintenanceMode && <MaintenanceBanner />}
 
       {/* Backdrop Overlay */}
       <div

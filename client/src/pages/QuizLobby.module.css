@@ -1525,3 +1525,125 @@
     justify-content: center;
   }
 }
+
+/* ==================== CARI LAWAN ACAK ==================== */
+.createActionStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.randomMatchBtn {
+  height: 46px;
+  border-radius: 14px;
+  border: 1.5px solid var(--primary-color);
+  background-color: var(--primary-soft-bg);
+  color: var(--primary-deep);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  width: 100%;
+  transition: transform 0.12s ease, opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.randomMatchBtn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.randomMatchBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.searchOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background-color: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.searchCard {
+  width: 100%;
+  max-width: 340px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 22px;
+  padding: 26px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  box-shadow: 0 24px 48px -20px rgba(15, 23, 42, 0.5);
+}
+
+.searchRadarWrap {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.searchRadarRing {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--primary-color);
+  opacity: 0.55;
+  animation: radarPulse 1.9s ease-out infinite;
+}
+
+.searchRadarRingDelay {
+  animation-delay: 0.95s;
+}
+
+.searchAvatarCore {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--primary-color) 0%, #2563eb 100%);
+  color: #ffffff;
+  font-size: 1.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 24px -10px rgba(29, 144, 245, 0.8);
+}
+
+.searchCard h3 {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 900;
+  color: var(--text-color);
+}
+
+.searchCard p {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-color-muted);
+}
+
+.searchTimerTag {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--primary-color);
+  background-color: var(--primary-soft-bg);
+  padding: 5px 12px;
+  border-radius: 999px;
+  margin-bottom: 4px;
+}
+

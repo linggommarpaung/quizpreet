@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import { useAppSettings } from '../contexts/AppSettingsContext';
 import { useGDPR } from '../contexts/GDPRContext';
 import styles from './AuthPage.module.css';
 
@@ -10,7 +11,9 @@ import LoginForm from '../components/ui/LoginForm';
 import SignupForm from '../components/ui/SignupForm';
 import ForgotPasswordForm from '../components/ui/ForgotPasswordForm';
 import EmailVerificationCard from '../components/ui/EmailVerificationCard';
+import RegistrationClosedModal from '../components/ui/RegistrationClosedModal';
 import Spinner from '../components/ui/Spinner';
+import { FaScrewdriverWrench } from 'react-icons/fa6';
 
 const HEADER_COPY = {
     login: {
@@ -31,7 +34,9 @@ const AuthPage = () => {
     const [authMode, setAuthMode] = useState('login'); // 'login' | 'signup' | 'forgot' | 'verify'
     const [verifyState, setVerifyState] = useState({ email: '', mode: 'signup' });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [showRegClosedModal, setShowRegClosedModal] = useState(false);
     const { requestConsent } = useGDPR();
+    const { allowRegistration, maintenanceMode } = useAppSettings() || {};
 
     const {
         signInWithGoogle,
@@ -51,7 +56,10 @@ const AuthPage = () => {
         requestConsent(async () => {
             setIsSubmitting(true);
             try {
-                await signInWithGoogle();
+                const result = await signInWithGoogle();
+                if (result?.status === 'registration_closed') {
+                    setShowRegClosedModal(true);
+                }
             } catch (error) {
                 console.error('Google Sign-In failed from AuthPage:', error);
             } finally {
@@ -78,11 +86,17 @@ const AuthPage = () => {
 
     const handleEmailSignup = (email, password, fullName) => {
         if (busy) return;
+        if (allowRegistration === false) {
+            setShowRegClosedModal(true);
+            return;
+        }
         requestConsent(async () => {
             setIsSubmitting(true);
             try {
                 const result = await signUpWithEmail(email, password, fullName);
-                if (result?.status === 'verify_sent') {
+                if (result?.status === 'registration_closed') {
+                    setShowRegClosedModal(true);
+                } else if (result?.status === 'verify_sent') {
                     setVerifyState({ email: result.email || email, mode: 'signup' });
                     setAuthMode('verify');
                 }
@@ -90,6 +104,14 @@ const AuthPage = () => {
                 setIsSubmitting(false);
             }
         });
+    };
+
+    const handleSwitchToSignup = () => {
+        if (allowRegistration === false) {
+            setShowRegClosedModal(true);
+            return;
+        }
+        setAuthMode('signup');
     };
 
     const handlePasswordReset = async (email) => {
@@ -140,7 +162,7 @@ const AuthPage = () => {
                         onSubmit={handleEmailLogin}
                         onGoogleSignIn={handleGoogleSignIn}
                         isLoading={busy}
-                        onSwitchToSignup={() => setAuthMode('signup')}
+                        onSwitchToSignup={handleSwitchToSignup}
                         onSwitchToForgotPassword={() => setAuthMode('forgot')}
                     />
                 );
@@ -165,6 +187,13 @@ const AuthPage = () => {
                     />
                 </Link>
 
+                {maintenanceMode && (
+                    <div className={styles.maintenanceNotice} role="status">
+                        <FaScrewdriverWrench aria-hidden="true" />
+                        <span>Aplikasi sedang pemeliharaan. Hanya akun Admin yang dapat masuk.</span>
+                    </div>
+                )}
+
                 <div key={authMode} className={styles.modeTransition}>
                     {authMode !== 'verify' && (
                         <div className={styles.authHeader}>
@@ -182,6 +211,12 @@ const AuthPage = () => {
                     </p>
                 )}
             </div>
+
+            <RegistrationClosedModal
+                open={showRegClosedModal}
+                onClose={() => setShowRegClosedModal(false)}
+                onBackToLogin={() => setAuthMode('login')}
+            />
         </div>
     );
 };

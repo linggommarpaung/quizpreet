@@ -8,6 +8,8 @@ import ConfirmExitModal from './ConfirmExitModal';
 import DuelInviteModal from './DuelInviteModal';
 import { useSocket } from '../../contexts/SocketContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { useAppSettings } from '../../contexts/AppSettingsContext';
+import { MaintenanceBanner } from './MaintenanceScreen';
 import { cleanupStaleDuelRoomIfNeeded } from '../../services/duelRoomService';
 import {
     FaHouse,
@@ -38,6 +40,7 @@ const MainLayout = ({ children }) => {
     const location = useLocation();
     const { totalUnreadCount = 0, chatNotifEnabled = false } = useSocket() || {};
     const { currentUser } = useAuth() || {};
+    const { maintenanceMode } = useAppSettings() || {};
     const mainScrollRef = useRef(null);
     const exitGuardRef = useRef(null);
     const [hideBottomNav, setHideBottomNav] = useState(false);
@@ -117,6 +120,9 @@ const MainLayout = ({ children }) => {
 
     return (
         <div className={styles.qpDashboardContainer}>
+            {maintenanceMode && currentUser?.role === 'admin' && (
+                <MaintenanceBanner showManageButton />
+            )}
             {/* --- MAIN CONTENT AREA (SCROLL BOUNDARY BERHENTI DI ATAS MENU BAR) --- */}
             <main ref={mainScrollRef} className={styles.mainContent}>
                 <div key={activeNav} className={styles.pageStage}>

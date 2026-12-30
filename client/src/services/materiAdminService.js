@@ -39,6 +39,22 @@ export const getMapelLabel = (mapelId) => {
   return found ? found.nama : mapelId;
 };
 
+const LEVEL_SORT_ORDER = {
+  semua: 0,
+  fondasi: 1,
+  eksplorasi: 2,
+  masteri: 3,
+};
+
+export const sortBabItems = (items) =>
+  [...items].sort((a, b) => {
+    if (a.mapelId !== b.mapelId) return String(a.mapelId || '').localeCompare(String(b.mapelId || ''));
+    const lvlA = LEVEL_SORT_ORDER[normalizeAdminLevel(a.tingkat)] ?? 99;
+    const lvlB = LEVEL_SORT_ORDER[normalizeAdminLevel(b.tingkat)] ?? 99;
+    if (lvlA !== lvlB) return lvlA - lvlB;
+    return (Number(a.nomor) || 0) - (Number(b.nomor) || 0);
+  });
+
 // Ambil semua dokumen mapel beserta babList dari koleksi `materi`
 export const fetchAllMapelBab = async () => {
   const snap = await getDocs(collection(db, 'materi'));
@@ -56,7 +72,7 @@ export const fetchAllMapelBab = async () => {
         mapelId,
         mapelNama,
         id: bab.id,
-        nomor: Number(bab.nomor) || 1,
+        nomor: Number(bab.nomor) || Number(String(bab.id).replace(/[^\d]/g, '')) || 1,
         judul: bab.judul || bab.id,
         tingkat: normalizeAdminLevel(bab.tingkat),
         createdAt: bab.createdAt || null,
@@ -64,13 +80,8 @@ export const fetchAllMapelBab = async () => {
     });
   });
 
-  // Urutkan berdasarkan mapel lalu nomor bab
-  results.sort((a, b) => {
-    if (a.mapelId !== b.mapelId) return a.mapelId.localeCompare(b.mapelId);
-    return a.nomor - b.nomor;
-  });
-
-  return results;
+  // Urutkan berdasarkan mapel, kategori tingkat, lalu nomor bab
+  return sortBabItems(results);
 };
 
 // Ambil info 1 bab spesifik dari dokumen `materi/{mapelId}`
@@ -112,26 +123,40 @@ export const createBab = async ({ mapelId, judul, nomor, tingkat = 'semua' }) =>
   const existingData = mapelSnap.exists() ? mapelSnap.data() || {} : {};
   const existingList = Array.isArray(existingData.babList) ? existingData.babList : [];
 
+  const safeTingkat = normalizeAdminLevel(tingkat);
+  const sameCategoryList = existingList.filter(
+    (b) => normalizeAdminLevel(b?.tingkat) === safeTingkat
+  );
+
   const parsedNomor = Number(nomor);
   const nextNomor =
     Number.isInteger(parsedNomor) && parsedNomor > 0
       ? parsedNomor
-      : existingList.reduce((max, b) => Math.max(max, Number(b.nomor) || 0), 0) + 1;
+      : sameCategoryList.reduce((max, b) => Math.max(max, Number(b.nomor) || 0), 0) + 1;
 
-  const babId = `bab ${nextNomor}`;
-  if (existingList.some((b) => b.id === babId)) {
-    throw new Error(`${babId} sudah ada pada mapel ${cleanMapelId}.`);
+  // Gunakan babId terpisah per kategori agar bab antar kategori tidak saling bertabrakan
+  const babId = `${safeTingkat} bab ${nextNomor}`;
+  if (
+    existingList.some((b) => b?.id === babId) ||
+    sameCategoryList.some((b) => (Number(b?.nomor) || 0) === nextNomor)
+  ) {
+    throw new Error(`Bab ${nextNomor} untuk kategori "${safeTingkat}" sudah ada pada mapel ${cleanMapelId}.`);
   }
 
   const newBab = {
     id: babId,
     nomor: nextNomor,
     judul: cleanJudul,
-    tingkat: normalizeAdminLevel(tingkat),
+    tingkat: safeTingkat,
     createdAt: new Date().toISOString(),
   };
 
-  const nextList = [...existingList, newBab].sort((a, b) => (a.nomor || 0) - (b.nomor || 0));
+  const nextList = [...existingList, newBab].sort((a, b) => {
+    const lvlA = LEVEL_SORT_ORDER[normalizeAdminLevel(a?.tingkat)] ?? 99;
+    const lvlB = LEVEL_SORT_ORDER[normalizeAdminLevel(b?.tingkat)] ?? 99;
+    if (lvlA !== lvlB) return lvlA - lvlB;
+    return (Number(a?.nomor) || 0) - (Number(b?.nomor) || 0);
+  });
 
   await setDoc(
     mapelRef,
@@ -406,7 +431,7 @@ export const fetchBabListWithMateriCount = async (mapelId, level = null) => {
     })
   );
 
-  return enriched.sort((a, b) => a.nomor - b.nomor);
+  return sortBabItems(enriched);
 };
 
 // Ambil 1 dokumen materi untuk halaman edit

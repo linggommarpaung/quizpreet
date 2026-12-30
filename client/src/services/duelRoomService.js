@@ -21,8 +21,8 @@ const ACTIVE_DUEL_STORAGE_KEY = 'qp_active_duel_room';
 export const DUEL_POINTS_CORRECT = 10;
 export const DUEL_POINTS_WRONG = 5;
 export const DUEL_REVEAL_DELAY_MS = 2200;
-export const DUEL_BUZZ_ANSWER_MS = 20000;
-export const DUEL_RACE_ROUND_MS = 30000;
+export const DUEL_BUZZ_ANSWER_MS = 60000;
+export const DUEL_RACE_ROUND_MS = 60000;
 export const DUEL_PAUSE_GRACE_MS = 25000;
 
 const ROOM_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';

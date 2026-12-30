@@ -9,6 +9,7 @@ import { FaPlus, FaArrowRight, FaTrashCan, FaPhotoFilm } from 'react-icons/fa6';
 import {
   ADMIN_LEVEL_OPTIONS,
   getAdminLevelLabel,
+  normalizeAdminLevel,
 } from '../../constants/learningLevel';
 import {
   DEFAULT_MAPEL_LIST,
@@ -18,6 +19,7 @@ import {
   formatPaketLabel,
   formatPaketShortCode,
   formatQuizFirestoreError,
+  sortPaketItems,
 } from '../../services/quizAdminService';
 import styles from './AdminPages.module.css';
 
@@ -70,10 +72,15 @@ const QuizListPage = () => {
   }, [paketItems]);
 
   const suggestNextNomor = useCallback(
-    (targetMapelId) => {
+    (targetMapelId, targetTingkat = 'semua') => {
       const cleanId = (targetMapelId || '').trim().toUpperCase();
+      const cleanLevel = normalizeAdminLevel(targetTingkat);
       const maxNo = paketItems
-        .filter((p) => p.mapelId === cleanId)
+        .filter(
+          (p) =>
+            p.mapelId === cleanId &&
+            normalizeAdminLevel(p.tingkat) === cleanLevel
+        )
         .reduce((max, p) => Math.max(max, Number(p.nomor) || 0), 0);
       return String(maxNo + 1);
     },
@@ -82,24 +89,40 @@ const QuizListPage = () => {
 
   const openCreateModal = () => {
     const defaultMapel = mapelFilter !== 'Semua' ? mapelFilter : DEFAULT_MAPEL_LIST[0].id;
-    const nextNomor = suggestNextNomor(defaultMapel);
+    const defaultLevel = levelFilter !== 'ALL' ? normalizeAdminLevel(levelFilter) : 'semua';
+    const nextNomor = suggestNextNomor(defaultMapel, defaultLevel);
     setFormMapel(defaultMapel);
     setFormCustomMapel('');
+    setFormTingkat(defaultLevel);
     setFormNomor(nextNomor);
     setFormJudul(`Paket ${nextNomor}`);
-    setFormTingkat('semua');
     setShowCreateModal(true);
+  };
+
+  const applySuggestedNomor = (nextNomor) => {
+    setFormNomor(nextNomor);
+    setFormJudul((prev) =>
+      /^Paket\s+\d+$/i.test(prev.trim()) || !prev.trim() ? `Paket ${nextNomor}` : prev
+    );
   };
 
   const handleMapelChange = (value) => {
     setFormMapel(value);
     if (value !== 'CUSTOM') {
-      const nextNomor = suggestNextNomor(value);
-      setFormNomor(nextNomor);
-      setFormJudul((prev) => (/^Paket\s+\d+$/i.test(prev.trim()) || !prev.trim() ? `Paket ${nextNomor}` : prev));
+      applySuggestedNomor(suggestNextNomor(value, formTingkat));
     } else {
-      setFormNomor('1');
-      setFormJudul((prev) => (/^Paket\s+\d+$/i.test(prev.trim()) || !prev.trim() ? 'Paket 1' : prev));
+      applySuggestedNomor(formCustomMapel ? suggestNextNomor(formCustomMapel, formTingkat) : '1');
+    }
+  };
+
+  const handleTingkatChange = (value) => {
+    const normalized = normalizeAdminLevel(value);
+    setFormTingkat(normalized);
+    const targetMapelId = formMapel === 'CUSTOM' ? formCustomMapel : formMapel;
+    if (targetMapelId && targetMapelId.trim()) {
+      applySuggestedNomor(suggestNextNomor(targetMapelId, normalized));
+    } else {
+      applySuggestedNomor('1');
     }
   };
 
@@ -123,13 +146,11 @@ const QuizListPage = () => {
         nomor: formNomor,
         tingkat: formTingkat,
       });
-      setPaketItems((prev) =>
-        [...prev, created].sort((a, b) =>
-          a.mapelId !== b.mapelId ? a.mapelId.localeCompare(b.mapelId) : a.nomor - b.nomor
-        )
-      );
+      setPaketItems((prev) => sortPaketItems([...prev, created]));
       setShowCreateModal(false);
-      toast.success(`${formatPaketLabel(created)} (${created.mapelId}) berhasil dibuat.`);
+      toast.success(
+        `${formatPaketLabel(created)} · ${getAdminLevelLabel(created.tingkat)} (${created.mapelId}) berhasil dibuat.`
+      );
     } catch (error) {
       console.error('Gagal membuat paket quiz:', error);
       toast.error(formatQuizFirestoreError(error, 'Gagal membuat paket quiz.'));
@@ -348,7 +369,7 @@ const QuizListPage = () => {
                   onChange={(e) => {
                     const upper = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
                     setFormCustomMapel(upper);
-                    if (upper) setFormNomor(suggestNextNomor(upper));
+                    if (upper) applySuggestedNomor(suggestNextNomor(upper, formTingkat));
                   }}
                   disabled={saving}
                   required
@@ -395,7 +416,7 @@ const QuizListPage = () => {
                 id="paket-tingkat"
                 className={styles.select}
                 value={formTingkat}
-                onChange={(e) => setFormTingkat(e.target.value)}
+                onChange={(e) => handleTingkatChange(e.target.value)}
                 disabled={saving}
               >
                 {ADMIN_LEVEL_OPTIONS.map((opt) => (
@@ -407,7 +428,7 @@ const QuizListPage = () => {
             </div>
 
             <div className={styles.pathMeta}>
-              Path Firestore: quiz/{formMapel === 'CUSTOM' ? formCustomMapel || 'MAPEL' : formMapel}/paket {formNomor || '1'}
+              Path Firestore: quiz/{formMapel === 'CUSTOM' ? formCustomMapel || 'MAPEL' : formMapel}/{normalizeAdminLevel(formTingkat)} paket {formNomor || '1'}
             </div>
 
             <div className={styles.formActions}>

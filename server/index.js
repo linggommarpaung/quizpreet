@@ -38,14 +38,16 @@ const activeGroupLobbies = {};
 const onlineUsers = {};
 // Pemantau ringan berbasis Socket.IO untuk room Duel 1v1 yang disimpan di Firestore
 const duelWatchers = {};
+// Antrean pencarian lawan acak real-time antar pemain
+let randomMatchQueue = [];
 
 const DUEL_POINTS_CORRECT = 10;
 const DUEL_POINTS_WRONG = 5;
 const DUEL_HEARTBEAT_TIMEOUT_MS = 4800;
 const DUEL_PAUSE_GRACE_MS = 25000;
 const DUEL_REVEAL_DELAY_MS = 2200;
-const DUEL_BUZZ_ANSWER_MS = 20000;
-const DUEL_RACE_ROUND_MS = 30000;
+const DUEL_BUZZ_ANSWER_MS = 60000;
+const DUEL_RACE_ROUND_MS = 60000;
 
 function generateRoomId() {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -402,6 +404,164 @@ io.on('connection', (socket) => {
             io.emit('list_online_users', Object.keys(onlineUsers));
             console.log(`[CHAT] User ${uid} sekarang OFFLINE.`);
         }
+    });
+
+    // Permintaan sinkronisasi ulang daftar user online secara instan (dipakai auto-refresh lobby duel)
+    socket.on('request_online_users', () => {
+        socket.emit('list_online_users', Object.keys(onlineUsers));
+    });
+
+    // Antrean Cari Lawan acak 1v1 real-time
+    socket.on('duel_random_queue_join', (payload = {}, ack) => {
+        const {
+            uid,
+            name,
+            photoURL = '',
+            subject = 'MTK',
+            subjectName = 'Matematika',
+            level = 'semua',
+            levelLabel = 'Semua Jalur',
+            mode = 'rebutan',
+            questionCount = 5,
+            questions = [],
+        } = payload || {};
+
+        if (!uid) {
+            if (typeof ack === 'function') ack({ ok: false, matched: false });
+            return;
+        }
+
+        socket.uid = uid;
+        if (!onlineUsers[uid]) {
+            onlineUsers[uid] = socket.id;
+            io.emit('list_online_users', Object.keys(onlineUsers));
+        }
+
+        // Bersihkan entri lama milik user ini atau socket yang sudah terputus
+        randomMatchQueue = randomMatchQueue.filter(
+            (entry) => entry.uid !== uid && io.sockets.sockets.get(entry.socketId)
+        );
+
+        const safeMode = mode === 'cepat' ? 'cepat' : 'rebutan';
+        const safeSubject = String(subject || 'MTK').trim().toUpperCase();
+        const safeLevel = String(level || 'semua').trim().toLowerCase();
+        const safeCount = Math.max(5, Math.min(10, Math.floor(Number(questionCount) || 5)));
+        const validQuestions = Array.isArray(questions)
+            ? questions.filter((q) => q && typeof q.question === 'string' && q.question.trim())
+            : [];
+
+        // Cari lawan dengan mode sama (utamakan mapel & kategori sama, fallback mode sama)
+        let matchIdx = randomMatchQueue.findIndex(
+            (e) => e.mode === safeMode && e.subject === safeSubject && e.level === safeLevel
+        );
+        if (matchIdx === -1) {
+            matchIdx = randomMatchQueue.findIndex((e) => e.mode === safeMode);
+        }
+
+        if (matchIdx !== -1) {
+            const waiting = randomMatchQueue.splice(matchIdx, 1)[0];
+            const waitingSocket = io.sockets.sockets.get(waiting.socketId);
+            if (waitingSocket && Array.isArray(waiting.questions) && waiting.questions.length >= 5) {
+                let roomId = generateRoomId();
+                let guard = 0;
+                while (activeLobbies[roomId] && guard < 20) {
+                    roomId = generateRoomId();
+                    guard += 1;
+                }
+
+                const chosenQuestions = waiting.questions.slice(0, waiting.questionCount || safeCount);
+                const now = Date.now();
+
+                activeLobbies[roomId] = {
+                    roomId,
+                    status: 'playing',
+                    subject: waiting.subject,
+                    subjectName: waiting.subjectName,
+                    level: waiting.level,
+                    levelLabel: waiting.levelLabel,
+                    mode: waiting.mode,
+                    questionCount: chosenQuestions.length,
+                    host: {
+                        socketId: waiting.socketId,
+                        uid: waiting.uid,
+                        name: waiting.name,
+                        photoURL: waiting.photoURL || '',
+                        isReady: true,
+                    },
+                    challenger: {
+                        socketId: socket.id,
+                        uid,
+                        name: String(name || 'Pemain').trim().slice(0, 40),
+                        photoURL: String(photoURL || ''),
+                        isReady: true,
+                    },
+                    match: {
+                        status: 'playing',
+                        questions: chosenQuestions,
+                        currentIndex: 0,
+                        scores: { [waiting.uid]: 0, [uid]: 0 },
+                        correctCounts: { [waiting.uid]: 0, [uid]: 0 },
+                        wrongCounts: { [waiting.uid]: 0, [uid]: 0 },
+                        roundPhase: 'open',
+                        buzzedByUid: null,
+                        buzzedByName: null,
+                        attemptedUids: [],
+                        answers: {},
+                        lastReveal: null,
+                        roundEndsAt: waiting.mode === 'cepat' ? now + DUEL_RACE_ROUND_MS : null,
+                        pausedByUid: null,
+                        pausedByName: null,
+                        pauseReason: null,
+                        pauseDeadlineAt: null,
+                        winnerUid: null,
+                        forfeitByUid: null,
+                        isDraw: false,
+                        playerHealth: {
+                            [waiting.uid]: { connected: true, visible: true, lastHeartbeatAt: now },
+                            [uid]: { connected: true, visible: true, lastHeartbeatAt: now },
+                        },
+                    },
+                    createdAt: now,
+                };
+
+                waitingSocket.join(roomId);
+                socket.join(roomId);
+                const publicLobby = serializeLobbyPublic(activeLobbies[roomId]);
+
+                waitingSocket.emit('duel_random_matched', { roomId, lobby: publicLobby });
+                socket.emit('duel_random_matched', { roomId, lobby: publicLobby });
+                if (typeof ack === 'function') {
+                    ack({ ok: true, matched: true, roomId, lobby: publicLobby });
+                }
+                console.log(`[MATCH] Random duel ${roomId}: ${waiting.name} vs ${name}`);
+                return;
+            }
+        }
+
+        if (validQuestions.length >= 5) {
+            randomMatchQueue.push({
+                socketId: socket.id,
+                uid,
+                name: String(name || 'Pemain').trim().slice(0, 40),
+                photoURL: String(photoURL || ''),
+                subject: safeSubject,
+                subjectName: String(subjectName || safeSubject).trim().slice(0, 60),
+                level: safeLevel,
+                levelLabel: String(levelLabel || 'Semua Jalur').trim().slice(0, 40),
+                mode: safeMode,
+                questionCount: Math.min(safeCount, validQuestions.length),
+                questions: validQuestions,
+                queuedAt: Date.now(),
+            });
+        }
+
+        if (typeof ack === 'function') ack({ ok: true, matched: false, queued: true });
+    });
+
+    socket.on('duel_random_queue_leave', ({ uid } = {}) => {
+        randomMatchQueue = randomMatchQueue.filter(
+            (entry) => entry.socketId !== socket.id && (!uid || entry.uid !== uid)
+        );
     });
 
     // Event indikator sedang mengetik khusus obrolan pribadi (tanpa menulis ke Firestore)
@@ -1172,6 +1332,8 @@ io.on('connection', (socket) => {
 
     // EVENT 4: Putus Koneksi -> langsung tandai offline & pause duel jika sedang bermain
     socket.on('disconnect', () => {
+        randomMatchQueue = randomMatchQueue.filter((entry) => entry.socketId !== socket.id);
+
         if (socket.uid && onlineUsers[socket.uid] === socket.id) {
             delete onlineUsers[socket.uid];
             io.emit('list_online_users', Object.keys(onlineUsers));

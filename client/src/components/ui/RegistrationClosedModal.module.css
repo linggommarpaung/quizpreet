@@ -1,0 +1,194 @@
+/* client/src/components/ui/RegistrationClosedModal.module.css */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background-color: rgba(8, 17, 32, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  animation: fadeIn 0.2s ease-out;
+}
+
+.card {
+  position: relative;
+  width: 100%;
+  max-width: 400px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 26px;
+  padding: 32px 24px 24px;
+  text-align: center;
+  box-shadow: 0 28px 64px -24px rgba(2, 6, 23, 0.45);
+  overflow: hidden;
+  animation: popIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.topAccent {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background: linear-gradient(90deg, #38bdf8, #2563eb, #f59e0b);
+}
+
+.closeBtn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  background-color: var(--background-color);
+  color: var(--text-color-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.closeBtn:hover {
+  color: var(--text-color);
+  border-color: var(--primary-color);
+}
+
+.iconStage {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.iconOuter {
+  position: absolute;
+  inset: 0;
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(29, 144, 245, 0.14), rgba(245, 158, 11, 0.18));
+  border: 1px solid rgba(29, 144, 245, 0.25);
+  transform: rotate(-6deg);
+}
+
+.iconInner {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #1d90f5, #1e40af);
+  color: #ffffff;
+  font-size: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12px 24px -10px rgba(29, 144, 245, 0.55);
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 1.28rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-color);
+}
+
+.message {
+  margin: 0 0 16px;
+  font-size: 0.89rem;
+  line-height: 1.58;
+  color: var(--text-color-muted);
+}
+
+.tipCard {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  text-align: left;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background-color: var(--background-color-light);
+  border: 1px solid var(--border-color);
+  margin-bottom: 18px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-color-muted);
+}
+
+.tipIcon {
+  color: var(--primary-color);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.primaryBtn {
+  width: 100%;
+  border: none;
+  border-radius: 13px;
+  padding: 12px 16px;
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-deep));
+  color: #ffffff;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.primaryBtn:hover {
+  opacity: 0.94;
+}
+
+.secondaryBtn {
+  width: 100%;
+  border: 1px solid var(--border-color);
+  border-radius: 13px;
+  padding: 10px 16px;
+  background-color: transparent;
+  color: var(--text-color-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondaryBtn:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay,
+  .card {
+    animation: none;
+  }
+}

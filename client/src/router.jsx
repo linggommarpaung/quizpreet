@@ -1,6 +1,7 @@
 import React, { lazy } from 'react';
 import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext.jsx';
+import { AppSettingsProvider } from './contexts/AppSettingsContext.jsx';
 import { GDPRProvider } from './contexts/GDPRContext.jsx';
 import { SocketProvider } from './contexts/SocketContext';
 import App from './App.jsx';
@@ -42,11 +43,13 @@ const QuizMediaPage = lazy(() => import('./pages/admin/QuizMediaPage'));
 // A wrapper component to provide auth and GDPR context to the app
 const Root = () => (
   <AuthProvider>
-    <GDPRProvider>
-      <SocketProvider>
-        <App />
-      </SocketProvider>
-    </GDPRProvider>
+    <AppSettingsProvider>
+      <GDPRProvider>
+        <SocketProvider>
+          <App />
+        </SocketProvider>
+      </GDPRProvider>
+    </AppSettingsProvider>
   </AuthProvider>
 );
 

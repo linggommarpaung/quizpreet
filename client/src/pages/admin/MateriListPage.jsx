@@ -9,6 +9,7 @@ import { FaPlus, FaArrowRight, FaTrashCan } from 'react-icons/fa6';
 import {
   ADMIN_LEVEL_OPTIONS,
   getAdminLevelLabel,
+  normalizeAdminLevel,
 } from '../../constants/learningLevel';
 import {
   DEFAULT_MAPEL_LIST,
@@ -16,6 +17,7 @@ import {
   createBab,
   deleteBab,
   formatFirestoreError,
+  sortBabItems,
 } from '../../services/materiAdminService';
 import styles from './AdminPages.module.css';
 
@@ -66,12 +68,17 @@ const MateriListPage = () => {
     return Array.from(ids);
   }, [babItems]);
 
-  // Hitung saran nomor bab berikutnya berdasarkan mapel yang dipilih di modal
+  // Hitung saran nomor bab berikutnya berdasarkan mapel DAN kategori yang dipilih di modal
   const suggestNextNomor = useCallback(
-    (targetMapelId) => {
+    (targetMapelId, targetTingkat = 'semua') => {
       const cleanId = (targetMapelId || '').trim().toUpperCase();
+      const cleanLevel = normalizeAdminLevel(targetTingkat);
       const maxNo = babItems
-        .filter((b) => b.mapelId === cleanId)
+        .filter(
+          (b) =>
+            b.mapelId === cleanId &&
+            normalizeAdminLevel(b.tingkat) === cleanLevel
+        )
         .reduce((max, b) => Math.max(max, Number(b.nomor) || 0), 0);
       return String(maxNo + 1);
     },
@@ -80,18 +87,30 @@ const MateriListPage = () => {
 
   const openCreateModal = () => {
     const defaultMapel = mapelFilter !== 'Semua' ? mapelFilter : DEFAULT_MAPEL_LIST[0].id;
+    const defaultLevel = levelFilter !== 'ALL' ? normalizeAdminLevel(levelFilter) : 'semua';
     setFormMapel(defaultMapel);
     setFormCustomMapel('');
     setFormJudul('');
-    setFormTingkat('semua');
-    setFormNomor(suggestNextNomor(defaultMapel));
+    setFormTingkat(defaultLevel);
+    setFormNomor(suggestNextNomor(defaultMapel, defaultLevel));
     setShowCreateModal(true);
   };
 
   const handleMapelChange = (value) => {
     setFormMapel(value);
     if (value !== 'CUSTOM') {
-      setFormNomor(suggestNextNomor(value));
+      setFormNomor(suggestNextNomor(value, formTingkat));
+    } else {
+      setFormNomor(formCustomMapel ? suggestNextNomor(formCustomMapel, formTingkat) : '1');
+    }
+  };
+
+  const handleTingkatChange = (value) => {
+    const normalized = normalizeAdminLevel(value);
+    setFormTingkat(normalized);
+    const targetMapelId = formMapel === 'CUSTOM' ? formCustomMapel : formMapel;
+    if (targetMapelId && targetMapelId.trim()) {
+      setFormNomor(suggestNextNomor(targetMapelId, normalized));
     } else {
       setFormNomor('1');
     }
@@ -117,13 +136,9 @@ const MateriListPage = () => {
         nomor: formNomor,
         tingkat: formTingkat,
       });
-      setBabItems((prev) =>
-        [...prev, created].sort((a, b) =>
-          a.mapelId !== b.mapelId ? a.mapelId.localeCompare(b.mapelId) : a.nomor - b.nomor
-        )
-      );
+      setBabItems((prev) => sortBabItems([...prev, created]));
       setShowCreateModal(false);
-      toast.success(`${created.id} (${created.mapelId}) berhasil dibuat.`);
+      toast.success(`Bab ${created.nomor} · ${getAdminLevelLabel(created.tingkat)} (${created.mapelId}) berhasil dibuat.`);
     } catch (error) {
       console.error('Gagal membuat bab:', error);
       toast.error(formatFirestoreError(error, 'Gagal membuat bab.'));
@@ -254,7 +269,7 @@ const MateriListPage = () => {
                 onClick={() => openBabDetail(bab.mapelId, bab.id)}
               >
                 <span className={styles.babMetaLine}>
-                  {bab.mapelId} · {bab.id} · {getAdminLevelLabel(bab.tingkat)}
+                  {bab.mapelId} · Bab {bab.nomor} · {getAdminLevelLabel(bab.tingkat)}
                 </span>
                 <span className={styles.babTitle}>{bab.judul}</span>
               </button>
@@ -326,7 +341,7 @@ const MateriListPage = () => {
                   onChange={(e) => {
                     const upper = e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '');
                     setFormCustomMapel(upper);
-                    if (upper) setFormNomor(suggestNextNomor(upper));
+                    if (upper) setFormNomor(suggestNextNomor(upper, formTingkat));
                   }}
                   disabled={saving}
                   required
@@ -373,7 +388,7 @@ const MateriListPage = () => {
                 id="bab-tingkat"
                 className={styles.select}
                 value={formTingkat}
-                onChange={(e) => setFormTingkat(e.target.value)}
+                onChange={(e) => handleTingkatChange(e.target.value)}
                 disabled={saving}
               >
                 {ADMIN_LEVEL_OPTIONS.map((opt) => (
@@ -385,7 +400,7 @@ const MateriListPage = () => {
             </div>
 
             <div className={styles.pathMeta}>
-              Path Firestore: materi/{(formMapel === 'CUSTOM' ? formCustomMapel || 'MAPEL' : formMapel)}/bab {formNomor || '1'}
+              Path Firestore: materi/{(formMapel === 'CUSTOM' ? formCustomMapel || 'MAPEL' : formMapel)}/{normalizeAdminLevel(formTingkat)} bab {formNomor || '1'}
             </div>
 
             <div className={styles.formActions}>

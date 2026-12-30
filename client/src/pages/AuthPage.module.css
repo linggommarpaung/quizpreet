@@ -190,6 +190,23 @@
     color: var(--ap-text-subtle);
 }
 
+.maintenanceNotice {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 0 0 18px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.38);
+    color: var(--ap-text);
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: left;
+}
+
 @media (max-width: 480px) {
     .authPageContainer {
         padding: 18px 14px;

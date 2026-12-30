@@ -25,6 +25,7 @@ import {
   FaCheckDouble,
   FaXmark,
   FaSpinner,
+  FaLock,
 } from 'react-icons/fa6';
 import { db } from '../../config/firebaseConfig';
 import { useSocket } from '../../contexts/SocketContext';
@@ -83,6 +84,7 @@ const ChatDashboardSection = ({
   loadingGlobalChat = false,
   globalChatPermissionDenied = false,
   sendingGlobalChat = false,
+  globalChatEnabled = true,
   handleSendChat,
   inputChat,
   setInputChat,
@@ -1185,6 +1187,13 @@ const ChatDashboardSection = ({
             >
               <FaEarthAsia size={14} aria-hidden="true" />
               <span>Global</span>
+              {!globalChatEnabled && (
+                <FaLock
+                  size={11}
+                  className={styles.tabLockIcon}
+                  aria-label="Nonaktif sementara"
+                />
+              )}
             </button>
           </div>
         </div>
@@ -1374,31 +1383,41 @@ const ChatDashboardSection = ({
               <div ref={chatEndRef} />
             </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendChat(e);
-              }}
-              className={styles.composerBar}
-            >
-              <input
-                type="text"
-                className={styles.composerInput}
-                placeholder="Ketik pesan ke chat global..."
-                maxLength={CHAT_MAX_LENGTH}
-                value={inputChat}
-                onChange={(e) => setInputChat(e.target.value)}
-                disabled={sendingGlobalChat}
-              />
-              <button
-                type="submit"
-                className={styles.sendBtn}
-                aria-label="Kirim pesan global"
-                disabled={sendingGlobalChat || !inputChat.trim()}
+            {globalChatEnabled ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendChat(e);
+                }}
+                className={styles.composerBar}
               >
-                <FaPaperPlane size={15} aria-hidden="true" />
-              </button>
-            </form>
+                <input
+                  type="text"
+                  className={styles.composerInput}
+                  placeholder="Ketik pesan ke chat global..."
+                  maxLength={CHAT_MAX_LENGTH}
+                  value={inputChat}
+                  onChange={(e) => setInputChat(e.target.value)}
+                  disabled={sendingGlobalChat}
+                />
+                <button
+                  type="submit"
+                  className={styles.sendBtn}
+                  aria-label="Kirim pesan global"
+                  disabled={sendingGlobalChat || !inputChat.trim()}
+                >
+                  <FaPaperPlane size={15} aria-hidden="true" />
+                </button>
+              </form>
+            ) : (
+              <div className={styles.globalLockedBar} role="status">
+                <FaLock size={14} className={styles.globalLockedIcon} aria-hidden="true" />
+                <div className={styles.globalLockedCopy}>
+                  <strong>Chat Global dinonaktifkan sementara</strong>
+                  <span>Chat pribadi dengan temanmu di tab Teman tetap aktif normal.</span>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

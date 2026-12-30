@@ -35,6 +35,7 @@ import {
   FaSpinner,
   FaPaste,
   FaShieldHalved,
+  FaMagnifyingGlass,
 } from 'react-icons/fa6';
 import { db } from '../config/firebaseConfig';
 import { useAuth } from '../contexts/AuthContext';
@@ -43,8 +44,14 @@ import { LEARNING_LEVELS } from '../constants/learningLevel';
 import {
   fetchAvailableDuelSubjects,
   fetchDuelQuestionsForMatch,
+  normalizeDuelAnswer,
+  shuffleDuelQuestions,
 } from '../services/duelQuestionService';
 import {
+  DUEL_BUZZ_ANSWER_MS,
+  DUEL_POINTS_CORRECT,
+  DUEL_POINTS_WRONG,
+  DUEL_RACE_ROUND_MS,
   DUEL_REVEAL_DELAY_MS,
   advanceDuelRoundInFirestore,
   buzzDuelInFirestore,
@@ -103,6 +110,204 @@ const getCleanLevelLabel = (levelId) => {
   return found ? found.label : 'Semua Jalur';
 };
 
+const MATCH_OPPONENT_NAMES = [
+  'Raka Pratama',
+  'Nadia Putri',
+  'Dimas Saputra',
+  'Alya Rahma',
+  'Fajar Nugroho',
+  'Intan Permata',
+  'Bayu Wijaya',
+  'Siti Aisyah',
+  'Rizky Ramadhan',
+  'Daffa Mahendra',
+  'Tari Kusuma',
+  'Bagas Aditya',
+  'Nisa Amalia',
+  'Reza Kurniawan',
+  'Kiki Handayani',
+  'Gilang Mahesa',
+  'Citra Lestari',
+  'Yoga Santoso',
+];
+
+const getTimestampMs = (val) => {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (typeof val.toMillis === 'function') return val.toMillis();
+  if (val instanceof Date) return val.getTime();
+  if (typeof val.seconds === 'number') return val.seconds * 1000;
+  const parsed = Date.parse(val);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+const randomBetween = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
+
+const OPPONENT_SKILL_PROFILES = [
+  {
+    id: 'mudah',
+    weight: 25,
+    accuracyMin: 0.35,
+    accuracyMax: 0.5,
+    buzzRange: [5200, 11800],
+    thinkRange: [4200, 9200],
+    raceRange: [7500, 17500],
+  },
+  {
+    id: 'sedang',
+    weight: 35,
+    accuracyMin: 0.55,
+    accuracyMax: 0.7,
+    buzzRange: [3400, 8400],
+    thinkRange: [2800, 6800],
+    raceRange: [5000, 13500],
+  },
+  {
+    id: 'pintar',
+    weight: 25,
+    accuracyMin: 0.75,
+    accuracyMax: 0.85,
+    buzzRange: [2100, 5600],
+    thinkRange: [2000, 5000],
+    raceRange: [3200, 9000],
+  },
+  {
+    id: 'kilat',
+    weight: 15,
+    accuracyMin: 0.84,
+    accuracyMax: 0.92,
+    buzzRange: [1100, 3200],
+    thinkRange: [1200, 3200],
+    raceRange: [2000, 5600],
+  },
+];
+
+const pickRandomOpponentProfile = () => {
+  const totalWeight = OPPONENT_SKILL_PROFILES.reduce((sum, p) => sum + p.weight, 0);
+  let roll = Math.random() * totalWeight;
+  for (const profile of OPPONENT_SKILL_PROFILES) {
+    roll -= profile.weight;
+    if (roll <= 0) {
+      const accuracy =
+        profile.accuracyMin + Math.random() * (profile.accuracyMax - profile.accuracyMin);
+      return { ...profile, accuracy };
+    }
+  }
+  const fallback = OPPONENT_SKILL_PROFILES[1];
+  return { ...fallback, accuracy: 0.62 };
+};
+
+const makeWrongNumericAnswer = (correctRaw) => {
+  const numeric = Number(String(correctRaw).replace(',', '.'));
+  if (Number.isFinite(numeric)) {
+    const absVal = Math.abs(numeric);
+    const stepChoices =
+      absVal >= 50
+        ? [2, 3, 5, 10, 12]
+        : absVal >= 15
+          ? [1, 2, 3, 4, 5]
+          : [1, 2, 3];
+    const mag = stepChoices[Math.floor(Math.random() * stepChoices.length)];
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    const candidate = Number.isInteger(numeric)
+      ? String(numeric + sign * mag)
+      : String(Math.round((numeric + sign * mag * 0.5) * 10) / 10);
+    if (normalizeDuelAnswer(candidate) !== normalizeDuelAnswer(correctRaw)) {
+      return candidate;
+    }
+    return String(numeric + 1);
+  }
+  return String(randomBetween(1, 9));
+};
+
+const makeWrongTextAnswer = (correctRaw) => {
+  const clean = String(correctRaw || '').trim();
+  const fallbacks = ['kurang tahu', 'bukan', 'salah', 'lainnya', 'tidak ada'];
+  if (clean.length >= 3) {
+    const chars = clean.split('');
+    const pos = Math.min(chars.length - 1, randomBetween(1, chars.length - 1));
+    const swaps = { a: 'e', e: 'a', i: 'e', o: 'u', u: 'o', s: 'z', k: 'g', t: 'd', n: 'm' };
+    const lower = chars[pos].toLowerCase();
+    chars[pos] = swaps[lower] || (lower === 'x' ? 'a' : 'x');
+    const mutated = chars.join('');
+    if (normalizeDuelAnswer(mutated) !== normalizeDuelAnswer(clean)) {
+      return mutated;
+    }
+  }
+  return fallbacks.find((w) => normalizeDuelAnswer(w) !== normalizeDuelAnswer(clean)) || 'salah';
+};
+
+const buildOpponentAnswer = (question, level = 'semua', profile = null) => {
+  const defaultAccuracyMap = {
+    fondasi: 0.56,
+    eksplorasi: 0.64,
+    masteri: 0.72,
+    semua: 0.62,
+  };
+  const baseAccuracy =
+    typeof profile?.accuracy === 'number'
+      ? profile.accuracy
+      : (defaultAccuracyMap[String(level || 'semua').toLowerCase()] ?? 0.62);
+  // Beri sedikit variasi alami per soal agar tidak monoton
+  const effectiveAccuracy = Math.max(0.2, Math.min(0.92, baseAccuracy + (Math.random() - 0.5) * 0.14));
+  const willBeCorrect = Math.random() < effectiveAccuracy;
+  const correctRaw = String(question?.correctAnswer ?? '').trim();
+
+  if (question?.inputType === 'choice' && Array.isArray(question.options) && question.options.length > 1) {
+    const correctIdx = Number(correctRaw);
+    let chosenIdx = Number.isInteger(correctIdx) ? correctIdx : 0;
+    if (!willBeCorrect) {
+      const wrongIndices = question.options
+        .map((_, idx) => idx)
+        .filter((idx) => idx !== chosenIdx);
+      chosenIdx = wrongIndices[Math.floor(Math.random() * wrongIndices.length)] ?? chosenIdx;
+    }
+    const isCorrect = String(chosenIdx) === correctRaw;
+    return {
+      rawAnswer: String(chosenIdx),
+      displayAnswer: question.options[chosenIdx] || String(chosenIdx),
+      isCorrect,
+    };
+  }
+
+  if (willBeCorrect) {
+    return {
+      rawAnswer: correctRaw,
+      displayAnswer: correctRaw,
+      isCorrect: true,
+    };
+  }
+
+  if (question?.inputType === 'numpad') {
+    const wrongNum = makeWrongNumericAnswer(correctRaw);
+    return {
+      rawAnswer: wrongNum,
+      displayAnswer: wrongNum,
+      isCorrect: normalizeDuelAnswer(wrongNum) === normalizeDuelAnswer(correctRaw),
+    };
+  }
+
+  const wrongText = makeWrongTextAnswer(correctRaw);
+  return {
+    rawAnswer: wrongText,
+    displayAnswer: wrongText,
+    isCorrect: normalizeDuelAnswer(wrongText) === normalizeDuelAnswer(correctRaw),
+  };
+};
+
+const computeLocalReveal = (currentQ, answers, reasonText) => {
+  const displayCorrect =
+    currentQ?.inputType === 'choice'
+      ? currentQ.options?.[Number(currentQ.correctAnswer)] || currentQ.correctAnswer
+      : currentQ?.correctAnswer || '';
+  return {
+    correctAnswer: displayCorrect,
+    explanation: currentQ?.explanation || '',
+    answers: { ...(answers || {}) },
+    reason: reasonText,
+  };
+};
+
 const QuizLobby = () => {
   const { currentUser } = useAuth();
   const { socket, onlineUserIds = [], setNotifSuppressed } = useSocket() || {};
@@ -129,18 +334,21 @@ const QuizLobby = () => {
   const [joiningRoom, setJoiningRoom] = useState(false);
   const [copiedType, setCopiedType] = useState(''); // 'code' | 'link' | ''
 
-  const [roomEngine, setRoomEngine] = useState('firestore'); // 'firestore' | 'socket'
+  const [roomEngine, setRoomEngine] = useState('firestore'); // 'firestore' | 'socket' | 'local'
   const [lobbyData, setLobbyData] = useState(null);
   const [startingMatch, setStartingMatch] = useState(false);
+  const [searchingOpponent, setSearchingOpponent] = useState(false);
+  const [searchElapsedSec, setSearchElapsedSec] = useState(0);
   const [showExitModal, setShowExitModal] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [fastBuzzWinner, setFastBuzzWinner] = useState(null); // { questionIndex, winnerUid, winnerName }
 
-  // State undangan teman mutual online
+  // State undangan teman mutual online & auto-refresh
   const [allUsers, setAllUsers] = useState([]);
   const [followersList, setFollowersList] = useState([]);
   const [followingList, setFollowingList] = useState([]);
   const [inviteStatusByUid, setInviteStatusByUid] = useState({}); // { [uid]: { status, reason } }
+  const [onlineRefreshTick, setOnlineRefreshTick] = useState(0);
 
   const hasRequestedStatus = useRef(false);
   const lastHandledCreatedRoomRef = useRef('');
@@ -149,11 +357,17 @@ const QuizLobby = () => {
   const copiedTimerRef = useRef(null);
   const advanceTimerRef = useRef(null);
   const finishDeleteTimerRef = useRef(null);
+  const searchFallbackTimerRef = useRef(null);
+  const searchTickTimerRef = useRef(null);
+  const oppActionTimerRef = useRef(null);
   const lobbyDataRef = useRef(null);
   const roomEngineRef = useRef('firestore');
   const seenDeclineTsRef = useRef({});
   const buzzInFlightRef = useRef(false);
   const lastChallengerUidRef = useRef(null);
+  const searchingActiveRef = useRef(false);
+  const pendingSearchQuestionsRef = useRef([]);
+  const oppProfileRef = useRef(null);
 
   useEffect(() => {
     lobbyDataRef.current = lobbyData;
@@ -164,7 +378,9 @@ const QuizLobby = () => {
   }, [roomEngine]);
 
   const roomCodeUpper = lobbyId ? lobbyId.trim().toUpperCase() : '';
-  const isInsideLobby = Boolean(roomCodeUpper);
+  const isLocalMatch = roomEngine === 'local' && Boolean(lobbyData?.match);
+  const isInsideLobby = Boolean(roomCodeUpper) || isLocalMatch;
+  const activeRoomDisplay = roomCodeUpper || lobbyData?.roomId || '';
   const match = lobbyData?.match || null;
   const isMatchActive = match && (match.status === 'playing' || match.status === 'paused');
   const isHostUser = Boolean(lobbyData?.host?.uid && lobbyData.host.uid === currentUser?.uid);
@@ -175,6 +391,25 @@ const QuizLobby = () => {
   );
 
   // Bersihkan timer lokal saat komponen dilepas
+  const clearSearchTimers = useCallback(() => {
+    searchingActiveRef.current = false;
+    if (searchFallbackTimerRef.current) {
+      window.clearTimeout(searchFallbackTimerRef.current);
+      searchFallbackTimerRef.current = null;
+    }
+    if (searchTickTimerRef.current) {
+      window.clearInterval(searchTickTimerRef.current);
+      searchTickTimerRef.current = null;
+    }
+  }, []);
+
+  const clearOppTimers = useCallback(() => {
+    if (oppActionTimerRef.current) {
+      window.clearTimeout(oppActionTimerRef.current);
+      oppActionTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(
     () => () => {
       if (createTimeoutRef.current) window.clearTimeout(createTimeoutRef.current);
@@ -182,8 +417,10 @@ const QuizLobby = () => {
       if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
       if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
       if (finishDeleteTimerRef.current) window.clearTimeout(finishDeleteTimerRef.current);
+      clearSearchTimers();
+      clearOppTimers();
     },
-    []
+    [clearSearchTimers, clearOppTimers]
   );
 
   // Sembunyikan bottom nav & matikan notifikasi saat berada di ruang duel aktif
@@ -211,7 +448,7 @@ const QuizLobby = () => {
 
   // Pantau pengguna & relasi mutual follow untuk fitur Undang Teman Online
   useEffect(() => {
-    if (!currentUser?.uid || !isInsideLobby) return undefined;
+    if (!currentUser?.uid || !isInsideLobby || isLocalMatch) return undefined;
     const unsubUsers = onSnapshot(
       collection(db, 'users'),
       (snap) => {
@@ -238,22 +475,36 @@ const QuizLobby = () => {
       unsubFollowers();
       unsubFollowing();
     };
-  }, [currentUser?.uid, isInsideLobby]);
+  }, [currentUser?.uid, isInsideLobby, isLocalMatch]);
+
+  // Auto-refresh daftar teman online setiap 3 detik di lobby
+  useEffect(() => {
+    if (!isInsideLobby || isLocalMatch || isMatchActive) return undefined;
+    const requestRefresh = () => {
+      setOnlineRefreshTick((prev) => prev + 1);
+      if (socket?.connected) {
+        socket.emit('request_online_users');
+      }
+    };
+    requestRefresh();
+    const timer = window.setInterval(requestRefresh, 3000);
+    return () => window.clearInterval(timer);
+  }, [isInsideLobby, isLocalMatch, isMatchActive, socket]);
 
   const onlineMutualFriends = useMemo(() => {
     if (!currentUser?.uid) return [];
     const followerSet = new Set(followersList.map((f) => f.uid || f.id).filter(Boolean));
     const followingSet = new Set(followingList.map((f) => f.uid || f.id).filter(Boolean));
     const onlineSet = new Set(onlineUserIds);
-    return allUsers.filter(
-      (u) =>
-        u.uid &&
-        u.uid !== currentUser.uid &&
-        followerSet.has(u.uid) &&
-        followingSet.has(u.uid) &&
-        onlineSet.has(u.uid)
-    );
-  }, [allUsers, followersList, followingList, onlineUserIds, currentUser?.uid]);
+    const checkNow = Date.now() + (onlineRefreshTick * 0);
+    return allUsers.filter((u) => {
+      if (!u.uid || u.uid === currentUser.uid) return false;
+      if (!followerSet.has(u.uid) || !followingSet.has(u.uid)) return false;
+      if (onlineSet.has(u.uid)) return true;
+      const lastSeenMs = getTimestampMs(u.lastSeen || u.lastActiveAt || u.updatedAt);
+      return Boolean(u.isOnline) && lastSeenMs > 0 && checkNow - lastSeenMs <= 90000;
+    });
+  }, [allUsers, followersList, followingList, onlineUserIds, currentUser?.uid, onlineRefreshTick]);
 
   // Sinkronisasi room real-time dari Firestore (`duelRooms/{roomId}`)
   useEffect(() => {
@@ -372,9 +623,10 @@ const QuizLobby = () => {
     }
   }, [currentQuestionIdx, match?.roundPhase, roomCodeUpper, socket]);
 
-  // Auto-advance ronde setelah reveal (Firestore mode — host jadi penggerak utama, challenger ikut backup)
+  // Auto-advance ronde setelah reveal (Firestore mode & local match mode)
   useEffect(() => {
-    if (roomEngine !== 'firestore' || !roomCodeUpper || !match) return undefined;
+    if (!match) return undefined;
+    if (roomEngine === 'socket') return undefined;
     if (match.status !== 'playing' || match.roundPhase !== 'reveal') {
       if (advanceTimerRef.current) {
         window.clearTimeout(advanceTimerRef.current);
@@ -383,6 +635,63 @@ const QuizLobby = () => {
       return undefined;
     }
 
+    if (roomEngine === 'local') {
+      if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = window.setTimeout(() => {
+        setLobbyData((prev) => {
+          if (!prev?.match || prev.match.roundPhase !== 'reveal') return prev;
+          const m = prev.match;
+          const nextIdx = m.currentIndex + 1;
+          if (nextIdx >= m.questions.length) {
+            const hUid = prev.host.uid;
+            const cUid = prev.challenger.uid;
+            const hScore = Number(m.scores?.[hUid] || 0);
+            const cScore = Number(m.scores?.[cUid] || 0);
+            let winnerUid = null;
+            let isDraw = false;
+            if (hScore > cScore) winnerUid = hUid;
+            else if (cScore > hScore) winnerUid = cUid;
+            else isDraw = true;
+            return {
+              ...prev,
+              status: 'finished',
+              match: {
+                ...m,
+                status: 'finished',
+                roundPhase: 'finished',
+                winnerUid,
+                isDraw,
+                roundEndsAt: null,
+              },
+            };
+          }
+          return {
+            ...prev,
+            match: {
+              ...m,
+              currentIndex: nextIdx,
+              currentQuestion: m.questions[nextIdx],
+              roundPhase: 'open',
+              buzzedByUid: null,
+              buzzedByName: null,
+              attemptedUids: [],
+              answers: {},
+              answeredUids: [],
+              lastReveal: null,
+              roundEndsAt: prev.mode === 'cepat' ? Date.now() + DUEL_RACE_ROUND_MS : null,
+            },
+          };
+        });
+      }, DUEL_REVEAL_DELAY_MS);
+      return () => {
+        if (advanceTimerRef.current) {
+          window.clearTimeout(advanceTimerRef.current);
+          advanceTimerRef.current = null;
+        }
+      };
+    }
+
+    if (!roomCodeUpper) return undefined;
     const expectedIdx = match.currentIndex;
     const delay = isHostUser ? DUEL_REVEAL_DELAY_MS : DUEL_REVEAL_DELAY_MS + 900;
     if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
@@ -400,7 +709,7 @@ const QuizLobby = () => {
 
   // Hapus otomatis dokumen room Firestore setelah game selesai (tunggu 15 detik agar hasil terbaca kedua pemain)
   useEffect(() => {
-    if (!roomCodeUpper || match?.status !== 'finished') return undefined;
+    if (!roomCodeUpper || match?.status !== 'finished' || roomEngine === 'local') return undefined;
     clearActiveDuelSession(roomCodeUpper);
 
     if (roomEngine === 'firestore') {
@@ -422,18 +731,94 @@ const QuizLobby = () => {
     };
   }, [roomCodeUpper, match?.status, roomEngine, socket, currentUser?.uid]);
 
-  // Cek timer lokal + auto-timeout ronde & forfeit pause pada mode Firestore
+  // Cek timer lokal + auto-timeout ronde & forfeit pause pada mode Firestore / Local
   useEffect(() => {
     if (!isMatchActive) return undefined;
     const id = window.setInterval(() => {
       const now = Date.now();
       setNowMs(now);
 
-      if (roomEngineRef.current !== 'firestore' || !roomCodeUpper) return;
-      const curMatch = lobbyDataRef.current?.match;
+      const curLobby = lobbyDataRef.current;
+      const curMatch = curLobby?.match;
       if (!curMatch) return;
 
-      if (curMatch.status === 'playing' && curMatch.roundEndsAt && now >= curMatch.roundEndsAt) {
+      if (roomEngineRef.current === 'local') {
+        if (curMatch.status === 'playing' && curMatch.roundEndsAt && now >= curMatch.roundEndsAt) {
+          clearOppTimers();
+          setLobbyData((prev) => {
+            if (!prev?.match || prev.match.status !== 'playing' || !prev.match.roundEndsAt) return prev;
+            if (Date.now() < prev.match.roundEndsAt) return prev;
+            const m = prev.match;
+            const currentQ = m.questions[m.currentIndex];
+            if (prev.mode === 'cepat' && m.roundPhase === 'open') {
+              return {
+                ...prev,
+                match: {
+                  ...m,
+                  roundPhase: 'reveal',
+                  roundEndsAt: null,
+                  lastReveal: computeLocalReveal(currentQ, m.answers, 'Waktu habis!'),
+                },
+              };
+            }
+            if (prev.mode === 'rebutan' && m.roundPhase === 'buzzed') {
+              const timedOutUid = m.buzzedByUid;
+              const players = [prev.host, prev.challenger].filter(Boolean);
+              const other = players.find((p) => p.uid !== timedOutUid);
+              const scores = { ...(m.scores || {}) };
+              const wrongCounts = { ...(m.wrongCounts || {}) };
+              const answers = { ...(m.answers || {}) };
+              const attemptedUids = [...(m.attemptedUids || [])];
+              if (timedOutUid) {
+                scores[timedOutUid] = Number(scores[timedOutUid] || 0) - DUEL_POINTS_WRONG;
+                wrongCounts[timedOutUid] = Number(wrongCounts[timedOutUid] || 0) + 1;
+                answers[timedOutUid] = {
+                  answer: '(Waktu habis)',
+                  isCorrect: false,
+                  delta: -DUEL_POINTS_WRONG,
+                };
+                if (!attemptedUids.includes(timedOutUid)) attemptedUids.push(timedOutUid);
+              }
+              if (other && !attemptedUids.includes(other.uid)) {
+                return {
+                  ...prev,
+                  match: {
+                    ...m,
+                    scores,
+                    wrongCounts,
+                    answers,
+                    answeredUids: Object.keys(answers),
+                    attemptedUids,
+                    buzzedByUid: other.uid,
+                    buzzedByName: other.name || 'Lawan',
+                    roundEndsAt: Date.now() + DUEL_BUZZ_ANSWER_MS,
+                  },
+                };
+              }
+              return {
+                ...prev,
+                match: {
+                  ...m,
+                  scores,
+                  wrongCounts,
+                  answers,
+                  answeredUids: Object.keys(answers),
+                  attemptedUids,
+                  roundPhase: 'reveal',
+                  roundEndsAt: null,
+                  lastReveal: computeLocalReveal(currentQ, answers, 'Waktu menjawab habis!'),
+                },
+              };
+            }
+            return prev;
+          });
+        }
+        return;
+      }
+
+      if (roomEngineRef.current !== 'firestore' || !roomCodeUpper) return;
+
+      if (curMatch.status === 'playing' && curMatch.roundEndsAt && now >= curMatch.roundEndsAt + 1200) {
         timeoutDuelRoundInFirestore({
           roomId: roomCodeUpper,
           expectedIndex: curMatch.currentIndex,
@@ -451,7 +836,173 @@ const QuizLobby = () => {
       }
     }, 350);
     return () => window.clearInterval(id);
-  }, [isMatchActive, roomCodeUpper]);
+  }, [isMatchActive, roomCodeUpper, clearOppTimers]);
+
+  // Helper lokal: catat jawaban lawan pada match random tanpa lawan manusia
+  const commitLocalOpponentAnswer = useCallback((oppUid, expectedIdx) => {
+    setLobbyData((prev) => {
+      if (!prev?.match || prev.match.status !== 'playing') return prev;
+      const m = prev.match;
+      if (m.currentIndex !== expectedIdx) return prev;
+      const currentQ = m.questions[m.currentIndex];
+      const oppPlayer = prev.challenger;
+      const myPlayer = prev.host;
+      if (!currentQ || !oppPlayer || !myPlayer) return prev;
+
+      const pick = buildOpponentAnswer(currentQ, prev.level, oppProfileRef.current);
+      const scores = { ...(m.scores || {}) };
+      const correctCounts = { ...(m.correctCounts || {}) };
+      const wrongCounts = { ...(m.wrongCounts || {}) };
+      const answers = { ...(m.answers || {}) };
+      const attemptedUids = [...(m.attemptedUids || [])];
+
+      if (prev.mode === 'rebutan') {
+        if (m.roundPhase !== 'buzzed' || m.buzzedByUid !== oppUid) return prev;
+        if (pick.isCorrect) {
+          scores[oppUid] = Number(scores[oppUid] || 0) + DUEL_POINTS_CORRECT;
+          correctCounts[oppUid] = Number(correctCounts[oppUid] || 0) + 1;
+          answers[oppUid] = { answer: pick.displayAnswer, isCorrect: true, delta: DUEL_POINTS_CORRECT };
+          return {
+            ...prev,
+            match: {
+              ...m,
+              scores,
+              correctCounts,
+              answers,
+              answeredUids: Object.keys(answers),
+              roundPhase: 'reveal',
+              roundEndsAt: null,
+              lastReveal: computeLocalReveal(
+                currentQ,
+                answers,
+                `${oppPlayer.name} menjawab benar! (+${DUEL_POINTS_CORRECT})`
+              ),
+            },
+          };
+        }
+        scores[oppUid] = Number(scores[oppUid] || 0) - DUEL_POINTS_WRONG;
+        wrongCounts[oppUid] = Number(wrongCounts[oppUid] || 0) + 1;
+        answers[oppUid] = { answer: pick.displayAnswer, isCorrect: false, delta: -DUEL_POINTS_WRONG };
+        if (!attemptedUids.includes(oppUid)) attemptedUids.push(oppUid);
+
+        if (!attemptedUids.includes(myPlayer.uid)) {
+          return {
+            ...prev,
+            match: {
+              ...m,
+              scores,
+              wrongCounts,
+              answers,
+              answeredUids: Object.keys(answers),
+              attemptedUids,
+              buzzedByUid: myPlayer.uid,
+              buzzedByName: myPlayer.name || 'Kamu',
+              roundEndsAt: Date.now() + DUEL_BUZZ_ANSWER_MS,
+            },
+          };
+        }
+        return {
+          ...prev,
+          match: {
+            ...m,
+            scores,
+            wrongCounts,
+            answers,
+            answeredUids: Object.keys(answers),
+            attemptedUids,
+            roundPhase: 'reveal',
+            roundEndsAt: null,
+            lastReveal: computeLocalReveal(currentQ, answers, 'Kedua pemain belum tepat.'),
+          },
+        };
+      }
+
+      // Mode Cepat-Cepatan
+      if (m.roundPhase !== 'open' || answers[oppUid]) return prev;
+      const delta = pick.isCorrect ? DUEL_POINTS_CORRECT : -DUEL_POINTS_WRONG;
+      scores[oppUid] = Number(scores[oppUid] || 0) + delta;
+      if (pick.isCorrect) correctCounts[oppUid] = Number(correctCounts[oppUid] || 0) + 1;
+      else wrongCounts[oppUid] = Number(wrongCounts[oppUid] || 0) + 1;
+      answers[oppUid] = { answer: pick.displayAnswer, isCorrect: pick.isCorrect, delta };
+
+      const answeredUids = Object.keys(answers);
+      const allAnswered = answeredUids.length >= 2;
+      return {
+        ...prev,
+        match: {
+          ...m,
+          scores,
+          correctCounts,
+          wrongCounts,
+          answers,
+          answeredUids,
+          ...(allAnswered
+            ? {
+                roundPhase: 'reveal',
+                roundEndsAt: null,
+                lastReveal: computeLocalReveal(currentQ, answers, 'Kedua pemain sudah menjawab!'),
+              }
+            : {}),
+        },
+      };
+    });
+  }, []);
+
+  // Penjadwal aksi lawan natural untuk random match tanpa lawan manusia
+  const localRoundKey = isLocalMatch
+    ? `${match?.currentIndex}-${match?.roundPhase}-${match?.buzzedByUid || 'none'}-${match?.answeredUids?.join(',') || ''}`
+    : '';
+
+  useEffect(() => {
+    clearOppTimers();
+    if (!isLocalMatch || !match || match.status !== 'playing') return undefined;
+    const opp = lobbyData?.challenger;
+    if (!opp?.uid) return undefined;
+    const expectedIdx = match.currentIndex;
+
+    const profile = oppProfileRef.current || OPPONENT_SKILL_PROFILES[1];
+    const [buzzMin, buzzMax] = profile.buzzRange;
+    const [thinkMin, thinkMax] = profile.thinkRange;
+    const [raceMin, raceMax] = profile.raceRange;
+
+    if (lobbyData.mode === 'rebutan') {
+      if (match.roundPhase === 'open' && !(match.attemptedUids || []).includes(opp.uid)) {
+        const buzzDelay = randomBetween(buzzMin, buzzMax);
+        oppActionTimerRef.current = window.setTimeout(() => {
+          setLobbyData((prev) => {
+            if (!prev?.match || prev.match.status !== 'playing') return prev;
+            if (prev.match.currentIndex !== expectedIdx || prev.match.roundPhase !== 'open') return prev;
+            return {
+              ...prev,
+              match: {
+                ...prev.match,
+                roundPhase: 'buzzed',
+                buzzedByUid: opp.uid,
+                buzzedByName: opp.name,
+                roundEndsAt: Date.now() + DUEL_BUZZ_ANSWER_MS,
+              },
+            };
+          });
+        }, buzzDelay);
+      } else if (match.roundPhase === 'buzzed' && match.buzzedByUid === opp.uid) {
+        const thinkDelay = randomBetween(thinkMin, thinkMax);
+        oppActionTimerRef.current = window.setTimeout(() => {
+          commitLocalOpponentAnswer(opp.uid, expectedIdx);
+        }, thinkDelay);
+      }
+    } else if (
+      lobbyData.mode === 'cepat' &&
+      match.roundPhase === 'open' &&
+      !(match.answeredUids || []).includes(opp.uid)
+    ) {
+      const raceDelay = randomBetween(raceMin, raceMax);
+      oppActionTimerRef.current = window.setTimeout(() => {
+        commitLocalOpponentAnswer(opp.uid, expectedIdx);
+      }, raceDelay);
+    }
+
+    return () => clearOppTimers();
+  }, [isLocalMatch, localRoundKey, lobbyData?.mode, lobbyData?.challenger, match, commitLocalOpponentAnswer, clearOppTimers]);
 
   // Pemantau presence ultra-cepat via Socket.IO (untuk room Firestore) + heartbeat mode socket
   useEffect(() => {
@@ -677,6 +1228,18 @@ const QuizLobby = () => {
       setDuelPauseInFirestore({ roomId: roomCodeUpper, paused: false }).catch(() => {});
     };
 
+    const handleRandomMatched = ({ roomId, lobby }) => {
+      if (!searchingActiveRef.current) return;
+      clearSearchTimers();
+      setSearchingOpponent(false);
+      setRoomEngine('socket');
+      hasRequestedStatus.current = true;
+      lastHandledCreatedRoomRef.current = String(roomId || '').toUpperCase();
+      setLobbyData(lobby);
+      toast.success('Lawan ditemukan! Duel dimulai.');
+      navigate(`/contest/1v1/lobby/${String(roomId || '').toUpperCase()}`);
+    };
+
     socket.on('room_created', handleRoomCreated);
     socket.on('room_updated', handleRoomUpdated);
     socket.on('duel_state_update', handleDuelState);
@@ -691,6 +1254,7 @@ const QuizLobby = () => {
     socket.on('duel_buzz_winner', handleFastBuzzWinner);
     socket.on('duel_pause_broadcast', handlePauseBroadcast);
     socket.on('duel_resume_broadcast', handleResumeBroadcast);
+    socket.on('duel_random_matched', handleRandomMatched);
 
     return () => {
       socket.off('room_created', handleRoomCreated);
@@ -707,12 +1271,13 @@ const QuizLobby = () => {
       socket.off('duel_buzz_winner', handleFastBuzzWinner);
       socket.off('duel_pause_broadcast', handlePauseBroadcast);
       socket.off('duel_resume_broadcast', handleResumeBroadcast);
+      socket.off('duel_random_matched', handleRandomMatched);
     };
-  }, [socket, navigate, enterCreatedRoom, roomCodeUpper]);
+  }, [socket, navigate, enterCreatedRoom, roomCodeUpper, clearSearchTimers]);
 
-  // Reset state ketika kembali ke menu utama `/contest/1v1`
+  // Reset state ketika kembali ke menu utama `/contest/1v1` (kecuali local random match sedang berlangsung)
   useEffect(() => {
-    if (roomCodeUpper) return;
+    if (roomCodeUpper || roomEngineRef.current === 'local') return;
     setLobbyData(null);
     setInviteStatusByUid({});
     setFastBuzzWinner(null);
@@ -814,6 +1379,158 @@ const QuizLobby = () => {
       }
       enterCreatedRoom(ack.roomId, ack.lobby, 'socket');
     });
+  };
+
+  // ==================== CARI LAWAN ACAK (ANTRIAN REAL-TIME + FALLBACK NATURAL) ====================
+  const startLocalRandomMatch = useCallback(
+    (questions) => {
+      if (!currentUser?.uid || !Array.isArray(questions) || questions.length < 5) return;
+      const myName = currentUser.username || currentUser.name || 'Kamu';
+      const oppName =
+        MATCH_OPPONENT_NAMES[Math.floor(Math.random() * MATCH_OPPONENT_NAMES.length)];
+      const oppUid = `opp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const now = Date.now();
+      const chosenQuestions = shuffleDuelQuestions(questions).slice(
+        0,
+        Math.min(questionCount, questions.length)
+      );
+      oppProfileRef.current = pickRandomOpponentProfile();
+
+      clearOppTimers();
+      setRoomEngine('local');
+      setFastBuzzWinner(null);
+      setLobbyData({
+        roomId: `M${String(now).slice(-5)}`,
+        status: 'playing',
+        subject: selectedSubject,
+        subjectName: selectedSubjectMeta?.name || selectedSubject,
+        level: selectedLevel,
+        levelLabel: getCleanLevelLabel(selectedLevel),
+        mode: selectedMode,
+        questionCount: chosenQuestions.length,
+        host: {
+          uid: currentUser.uid,
+          name: myName,
+          photoURL: currentUser.photoURL || '',
+          isReady: true,
+        },
+        challenger: {
+          uid: oppUid,
+          name: oppName,
+          photoURL: '',
+          isReady: true,
+        },
+        match: {
+          status: 'playing',
+          questions: chosenQuestions,
+          totalQuestions: chosenQuestions.length,
+          currentIndex: 0,
+          currentQuestion: chosenQuestions[0],
+          scores: { [currentUser.uid]: 0, [oppUid]: 0 },
+          correctCounts: { [currentUser.uid]: 0, [oppUid]: 0 },
+          wrongCounts: { [currentUser.uid]: 0, [oppUid]: 0 },
+          roundPhase: 'open',
+          buzzedByUid: null,
+          buzzedByName: null,
+          attemptedUids: [],
+          answers: {},
+          answeredUids: [],
+          lastReveal: null,
+          roundEndsAt: selectedMode === 'cepat' ? now + DUEL_RACE_ROUND_MS : null,
+          pausedByUid: null,
+          pausedByName: null,
+          pauseReason: null,
+          pauseDeadlineAt: null,
+          winnerUid: null,
+          forfeitByUid: null,
+          isDraw: false,
+        },
+      });
+      toast.success(`Lawan ditemukan: ${oppName}!`);
+    },
+    [currentUser, questionCount, selectedSubject, selectedSubjectMeta, selectedLevel, selectedMode, clearOppTimers]
+  );
+
+  const handleCancelSearch = useCallback(() => {
+    clearSearchTimers();
+    setSearchingOpponent(false);
+    setSearchElapsedSec(0);
+    if (socket?.connected && currentUser?.uid) {
+      socket.emit('duel_random_queue_leave', { uid: currentUser.uid });
+    }
+  }, [clearSearchTimers, socket, currentUser?.uid]);
+
+  const handleFindRandomOpponent = async () => {
+    if (searchingOpponent || creatingRoom) return;
+    if (!currentUser?.uid) return toast.error('Silakan login terlebih dahulu.');
+
+    setSearchingOpponent(true);
+    setSearchElapsedSec(0);
+    searchingActiveRef.current = true;
+
+    try {
+      const questions = await fetchDuelQuestionsForMatch({
+        mapelId: selectedSubject,
+        level: selectedLevel,
+        count: questionCount,
+      });
+      if (!searchingActiveRef.current) return;
+      pendingSearchQuestionsRef.current = questions;
+
+      // Mulai hitung detik pencarian
+      if (searchTickTimerRef.current) window.clearInterval(searchTickTimerRef.current);
+      searchTickTimerRef.current = window.setInterval(() => {
+        setSearchElapsedSec((prev) => prev + 1);
+      }, 1000);
+
+      const myName = currentUser.username || currentUser.name || 'Pemain';
+      if (socket?.connected) {
+        socket.emit(
+          'duel_random_queue_join',
+          {
+            uid: currentUser.uid,
+            name: myName,
+            photoURL: currentUser.photoURL || '',
+            subject: selectedSubject,
+            subjectName: selectedSubjectMeta?.name || selectedSubject,
+            level: selectedLevel,
+            levelLabel: getCleanLevelLabel(selectedLevel),
+            mode: selectedMode,
+            questionCount,
+            questions,
+          },
+          (ack) => {
+            if (!searchingActiveRef.current) return;
+            if (ack?.matched && ack.roomId && ack.lobby) {
+              clearSearchTimers();
+              setSearchingOpponent(false);
+              setRoomEngine('socket');
+              hasRequestedStatus.current = true;
+              lastHandledCreatedRoomRef.current = String(ack.roomId).toUpperCase();
+              setLobbyData(ack.lobby);
+              toast.success('Lawan ditemukan! Duel dimulai.');
+              navigate(`/contest/1v1/lobby/${String(ack.roomId).toUpperCase()}`);
+            }
+          }
+        );
+      }
+
+      const waitMs = randomBetween(4200, 5600);
+      if (searchFallbackTimerRef.current) window.clearTimeout(searchFallbackTimerRef.current);
+      searchFallbackTimerRef.current = window.setTimeout(() => {
+        if (!searchingActiveRef.current) return;
+        clearSearchTimers();
+        if (socket?.connected && currentUser?.uid) {
+          socket.emit('duel_random_queue_leave', { uid: currentUser.uid });
+        }
+        setSearchingOpponent(false);
+        startLocalRandomMatch(pendingSearchQuestionsRef.current);
+      }, waitMs);
+    } catch (error) {
+      clearSearchTimers();
+      setSearchingOpponent(false);
+      toast.error(error?.message || 'Gagal menyiapkan soal untuk pertandingan.');
+    }
   };
 
   // ==================== JOIN MATCH (FIRESTORE UTAMA + SOCKET FALLBACK) ====================
@@ -1006,14 +1723,36 @@ const QuizLobby = () => {
     }
   };
 
-  // ==================== TOMBOL REBUT SOAL (SUPER CEPAT: SOCKET + FIRESTORE ATOMIC) ====================
+  // ==================== TOMBOL REBUT SOAL (SUPER CEPAT: SOCKET + FIRESTORE ATOMIC + LOCAL) ====================
   const handleBuzz = useCallback(async () => {
-    if (!currentUser?.uid || !roomCodeUpper || !match || buzzInFlightRef.current) return;
+    if (!currentUser?.uid || !match || buzzInFlightRef.current) return;
     if (match.status !== 'playing' || match.roundPhase !== 'open') return;
-    buzzInFlightRef.current = true;
 
     const myName = currentUser.username || currentUser.name || 'Pemain';
     const qIndex = match.currentIndex;
+
+    if (roomEngine === 'local') {
+      clearOppTimers();
+      setLobbyData((prev) => {
+        if (!prev?.match || prev.match.status !== 'playing' || prev.match.roundPhase !== 'open') return prev;
+        if (prev.match.currentIndex !== qIndex) return prev;
+        if ((prev.match.attemptedUids || []).includes(currentUser.uid)) return prev;
+        return {
+          ...prev,
+          match: {
+            ...prev.match,
+            roundPhase: 'buzzed',
+            buzzedByUid: currentUser.uid,
+            buzzedByName: myName,
+            roundEndsAt: Date.now() + DUEL_BUZZ_ANSWER_MS,
+          },
+        };
+      });
+      return;
+    }
+
+    if (!roomCodeUpper) return;
+    buzzInFlightRef.current = true;
 
     if (roomEngine === 'socket' && socket) {
       socket.emit('duel_buzz', {
@@ -1062,18 +1801,139 @@ const QuizLobby = () => {
     } finally {
       buzzInFlightRef.current = false;
     }
-  }, [socket, currentUser?.uid, currentUser?.username, currentUser?.name, roomCodeUpper, match, roomEngine]);
+  }, [socket, currentUser?.uid, currentUser?.username, currentUser?.name, roomCodeUpper, match, roomEngine, clearOppTimers]);
 
   const handleSubmitAnswer = useCallback(
     async (answerText) => {
-      if (!currentUser?.uid || !roomCodeUpper || !match) return;
+      if (!currentUser?.uid || !match) return;
+      const submitted = String(answerText ?? '').trim();
+      if (!submitted) return;
+
+      if (roomEngine === 'local') {
+        setLobbyData((prev) => {
+          if (!prev?.match || prev.match.status !== 'playing') return prev;
+          const m = prev.match;
+          const currentQ = m.questions[m.currentIndex];
+          const myPlayer = prev.host;
+          const oppPlayer = prev.challenger;
+          if (!currentQ || !myPlayer || !oppPlayer) return prev;
+
+          const isCorrect =
+            currentQ.inputType === 'choice'
+              ? submitted === String(currentQ.correctAnswer)
+              : normalizeDuelAnswer(submitted) === normalizeDuelAnswer(currentQ.correctAnswer);
+          const displayAnswer =
+            currentQ.inputType === 'choice'
+              ? currentQ.options?.[Number(submitted)] || submitted
+              : submitted;
+
+          const scores = { ...(m.scores || {}) };
+          const correctCounts = { ...(m.correctCounts || {}) };
+          const wrongCounts = { ...(m.wrongCounts || {}) };
+          const answers = { ...(m.answers || {}) };
+          const attemptedUids = [...(m.attemptedUids || [])];
+
+          if (prev.mode === 'rebutan') {
+            if (m.roundPhase !== 'buzzed' || m.buzzedByUid !== myPlayer.uid) return prev;
+            if (isCorrect) {
+              scores[myPlayer.uid] = Number(scores[myPlayer.uid] || 0) + DUEL_POINTS_CORRECT;
+              correctCounts[myPlayer.uid] = Number(correctCounts[myPlayer.uid] || 0) + 1;
+              answers[myPlayer.uid] = { answer: displayAnswer, isCorrect: true, delta: DUEL_POINTS_CORRECT };
+              return {
+                ...prev,
+                match: {
+                  ...m,
+                  scores,
+                  correctCounts,
+                  answers,
+                  answeredUids: Object.keys(answers),
+                  roundPhase: 'reveal',
+                  roundEndsAt: null,
+                  lastReveal: computeLocalReveal(
+                    currentQ,
+                    answers,
+                    `${myPlayer.name} menjawab benar! (+${DUEL_POINTS_CORRECT})`
+                  ),
+                },
+              };
+            }
+            scores[myPlayer.uid] = Number(scores[myPlayer.uid] || 0) - DUEL_POINTS_WRONG;
+            wrongCounts[myPlayer.uid] = Number(wrongCounts[myPlayer.uid] || 0) + 1;
+            answers[myPlayer.uid] = { answer: displayAnswer, isCorrect: false, delta: -DUEL_POINTS_WRONG };
+            if (!attemptedUids.includes(myPlayer.uid)) attemptedUids.push(myPlayer.uid);
+
+            if (!attemptedUids.includes(oppPlayer.uid)) {
+              return {
+                ...prev,
+                match: {
+                  ...m,
+                  scores,
+                  wrongCounts,
+                  answers,
+                  answeredUids: Object.keys(answers),
+                  attemptedUids,
+                  buzzedByUid: oppPlayer.uid,
+                  buzzedByName: oppPlayer.name,
+                  roundEndsAt: Date.now() + DUEL_BUZZ_ANSWER_MS,
+                },
+              };
+            }
+            return {
+              ...prev,
+              match: {
+                ...m,
+                scores,
+                wrongCounts,
+                answers,
+                answeredUids: Object.keys(answers),
+                attemptedUids,
+                roundPhase: 'reveal',
+                roundEndsAt: null,
+                lastReveal: computeLocalReveal(currentQ, answers, 'Kedua pemain belum tepat.'),
+              },
+            };
+          }
+
+          // Mode Cepat-Cepatan
+          if (m.roundPhase !== 'open' || answers[myPlayer.uid]) return prev;
+          const delta = isCorrect ? DUEL_POINTS_CORRECT : -DUEL_POINTS_WRONG;
+          scores[myPlayer.uid] = Number(scores[myPlayer.uid] || 0) + delta;
+          if (isCorrect) correctCounts[myPlayer.uid] = Number(correctCounts[myPlayer.uid] || 0) + 1;
+          else wrongCounts[myPlayer.uid] = Number(wrongCounts[myPlayer.uid] || 0) + 1;
+          answers[myPlayer.uid] = { answer: displayAnswer, isCorrect, delta };
+
+          const answeredUids = Object.keys(answers);
+          const allAnswered = answeredUids.length >= 2;
+          return {
+            ...prev,
+            match: {
+              ...m,
+              scores,
+              correctCounts,
+              wrongCounts,
+              answers,
+              answeredUids,
+              ...(allAnswered
+                ? {
+                    roundPhase: 'reveal',
+                    roundEndsAt: null,
+                    lastReveal: computeLocalReveal(currentQ, answers, 'Kedua pemain sudah menjawab!'),
+                  }
+                : {}),
+            },
+          };
+        });
+        return;
+      }
+
+      if (!roomCodeUpper) return;
 
       if (roomEngine === 'socket' && socket) {
         socket.emit('duel_submit_answer', {
           roomId: roomCodeUpper,
           uid: currentUser.uid,
           questionIndex: match.currentIndex,
-          answerText,
+          answerText: submitted,
         });
         return;
       }
@@ -1083,7 +1943,7 @@ const QuizLobby = () => {
           roomId: roomCodeUpper,
           uid: currentUser.uid,
           questionIndex: match.currentIndex,
-          answerText,
+          answerText: submitted,
         });
         if (res?.reboundToUid && socket?.connected) {
           socket.emit('duel_clear_buzz', {
@@ -1100,6 +1960,7 @@ const QuizLobby = () => {
   );
 
   const handleLeaveFinished = async (targetPath) => {
+    clearOppTimers();
     if (finishDeleteTimerRef.current) {
       window.clearTimeout(finishDeleteTimerRef.current);
       finishDeleteTimerRef.current = null;
@@ -1108,6 +1969,7 @@ const QuizLobby = () => {
       await deleteDuelRoomInFirestore(roomCodeUpper);
     }
     clearActiveDuelSession(roomCodeUpper);
+    setRoomEngine('firestore');
     setLobbyData(null);
     lastHandledCreatedRoomRef.current = '';
     hasRequestedStatus.current = false;
@@ -1116,7 +1978,14 @@ const QuizLobby = () => {
 
   const handleConfirmExit = async () => {
     setShowExitModal(false);
+    clearOppTimers();
     const isHost = lobbyData?.host?.uid === currentUser?.uid;
+    if (roomEngine === 'local') {
+      setRoomEngine('firestore');
+      setLobbyData(null);
+      navigate('/contest/1v1');
+      return;
+    }
     if (roomEngine === 'firestore' && roomCodeUpper && currentUser?.uid) {
       if (socket?.connected) {
         socket.emit('duel_unwatch_room', { roomId: roomCodeUpper, uid: currentUser.uid });
@@ -1273,7 +2142,7 @@ const QuizLobby = () => {
             <small>{isRebutan ? 'Rebutan · +10 / -5' : 'Cepat-Cepatan · +10 / -5'}</small>
           </div>
           {roundSecondsLeft !== null ? (
-            <span className={`${styles.timerChip} ${roundSecondsLeft <= 5 ? styles.timerDanger : ''}`}>
+            <span className={`${styles.timerChip} ${roundSecondsLeft <= 10 ? styles.timerDanger : ''}`}>
               <FaStopwatch aria-hidden="true" /> {roundSecondsLeft}d
             </span>
           ) : (
@@ -1489,7 +2358,7 @@ const QuizLobby = () => {
         <div className={styles.codeTicket}>
           <div className={styles.codeTicketLeft}>
             <span className={styles.codeLabel}>KODE ROOM DUEL</span>
-            <strong className={styles.codeText}>{roomCodeUpper}</strong>
+            <strong className={styles.codeText}>{activeRoomDisplay}</strong>
           </div>
           <div className={styles.codeActions}>
             <button
@@ -1573,7 +2442,9 @@ const QuizLobby = () => {
               </div>
               <div>
                 <h3>Undang Teman Online</h3>
-                <p>Hanya teman yang saling follow dan sedang aktif</p>
+                <p>
+                  {onlineMutualFriends.length} teman saling follow aktif · refresh otomatis
+                </p>
               </div>
             </div>
             {onlineMutualFriends.length === 0 ? (
@@ -1848,19 +2719,31 @@ const QuizLobby = () => {
             </span>
           </div>
 
-          <button
-            type="button"
-            className={styles.primaryCtaBtn}
-            disabled={creatingRoom}
-            onClick={handleCreateRoom}
-          >
-            {creatingRoom ? (
-              <FaSpinner className={styles.spinFast} aria-hidden="true" />
-            ) : (
-              <FaGamepad aria-hidden="true" />
-            )}
-            <span>{creatingRoom ? 'Membuat Room Duel...' : 'Buat Match Sekarang'}</span>
-          </button>
+          <div className={styles.createActionStack}>
+            <button
+              type="button"
+              className={styles.primaryCtaBtn}
+              disabled={creatingRoom || searchingOpponent}
+              onClick={handleCreateRoom}
+            >
+              {creatingRoom ? (
+                <FaSpinner className={styles.spinFast} aria-hidden="true" />
+              ) : (
+                <FaGamepad aria-hidden="true" />
+              )}
+              <span>{creatingRoom ? 'Membuat Room Duel...' : 'Buat Match Sekarang'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={styles.randomMatchBtn}
+              disabled={creatingRoom || searchingOpponent}
+              onClick={handleFindRandomOpponent}
+            >
+              <FaMagnifyingGlass aria-hidden="true" />
+              <span>Cari Lawan Acak</span>
+            </button>
+          </div>
         </div>
       ) : (
         <div className={styles.panelCard}>
@@ -1913,6 +2796,34 @@ const QuizLobby = () => {
             )}
             <span>{joiningRoom ? 'Bergabung...' : 'Gabung Match'}</span>
           </button>
+        </div>
+      )}
+
+      {/* Overlay Pencarian Lawan Acak */}
+      {searchingOpponent && (
+        <div className={styles.searchOverlay} role="dialog" aria-modal="true" aria-label="Mencari lawan">
+          <div className={styles.searchCard}>
+            <div className={styles.searchRadarWrap}>
+              <span className={styles.searchRadarRing} aria-hidden="true" />
+              <span className={`${styles.searchRadarRing} ${styles.searchRadarRingDelay}`} aria-hidden="true" />
+              <div className={styles.searchAvatarCore}>
+                <FaMagnifyingGlass aria-hidden="true" />
+              </div>
+            </div>
+            <h3>Mencari Lawan...</h3>
+            <p>
+              {selectedSubjectMeta?.name} · {getCleanLevelLabel(selectedLevel)} ·{' '}
+              {selectedMode === 'rebutan' ? 'Rebutan' : 'Cepat-Cepatan'}
+            </p>
+            <span className={styles.searchTimerTag}>{searchElapsedSec} detik</span>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={handleCancelSearch}
+            >
+              Batal
+            </button>
+          </div>
         </div>
       )}
     </div>

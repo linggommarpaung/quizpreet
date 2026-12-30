@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { auth, db, storage } from '../config/firebaseConfig';
 import { USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, sanitizeUsernameInput } from '../constants/username';
 import { isValidLearningLevel, saveLocalLearningLevel } from '../constants/learningLevel';
+import { fetchSystemControlsOnce } from '../services/appSettingsService';
 import {
   GoogleAuthProvider,
   EmailAuthProvider,
@@ -142,6 +143,17 @@ export function AuthProvider({ children }) {
       const userDoc = await getDoc(userDocRef);
 
       if (!userDoc.exists()) {
+        // Cegah pendaftaran pengguna baru bila Admin menonaktifkan pendaftaran
+        const sysControls = await fetchSystemControlsOnce();
+        if (!sysControls.allowRegistration) {
+          try {
+            await firebaseSignout(auth);
+          } catch {
+            // Abaikan bila sesi sudah bersih
+          }
+          return { _registrationClosed: true };
+        }
+
         // Khusus login Google, nama lengkap & username diambil dari email sesuai ketentuan
         const resolvedName = (
           isGoogle
@@ -288,6 +300,12 @@ export function AuthProvider({ children }) {
             const savedData = await handleUserDocument(user, null, {
               forceVerified: isGoogleAccount(user),
             });
+            if (savedData?._registrationClosed) {
+              setCurrentUser(null);
+              setIsEmailVerified(false);
+              setLoading(false);
+              return;
+            }
             userData = savedData || (await getDoc(userDocRef)).data() || {};
           }
 
@@ -482,6 +500,10 @@ export function AuthProvider({ children }) {
       },
       signUpWithEmail: async (email, password, fullName) => {
         try {
+          const sysControls = await fetchSystemControlsOnce();
+          if (!sysControls.allowRegistration) {
+            return { status: 'registration_closed' };
+          }
           const cleanName = fullName.trim();
           const userCredential = await createUserWithEmailAndPassword(auth, email, password);
           const user = userCredential.user;
@@ -534,6 +556,11 @@ export function AuthProvider({ children }) {
           const savedData = await handleUserDocument(user, emailDerivedName, {
             forceVerified: true,
           });
+          if (savedData?._registrationClosed) {
+            setCurrentUser(null);
+            setIsEmailVerified(false);
+            return { status: 'registration_closed' };
+          }
           const isNewUser = Boolean(savedData?._isNewUser);
           const cleanSavedData = savedData ? { ...savedData } : {};
           delete cleanSavedData._isNewUser;
@@ -554,6 +581,7 @@ export function AuthProvider({ children }) {
             toast.success(`Selamat datang kembali, ${greetLabel}!`);
           }
           navigate('/dashboard');
+          return { status: 'verified', isNewUser };
         } catch (error) {
           if (error.code === 'auth/account-exists-with-different-credential') {
             const email = error.customData?.email;

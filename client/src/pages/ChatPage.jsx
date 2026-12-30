@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useOutletContext, useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../contexts/AuthContext';
+import { useAppSettings } from '../contexts/AppSettingsContext';
 import { useSocket } from '../contexts/SocketContext';
 import ChatDashboardSection from '../components/ui/ChatDashboardSection';
 import {
@@ -22,6 +23,7 @@ const ChatPage = () => {
   const navigate = useNavigate();
   const { onlineUserIds } = useSocket();
   const { currentUser } = useAuth();
+  const { forumDiskusi = true } = useAppSettings() || {};
 
   const [initialChatUserId, setInitialChatUserId] = useState(() => {
     if (location.state?.openChatUserId) return location.state.openChatUserId;
@@ -128,6 +130,10 @@ const ChatPage = () => {
 
   const handleSendChat = async (e) => {
     e?.preventDefault?.();
+    if (!forumDiskusi) {
+      toast.error('Chat Global sedang dinonaktifkan sementara oleh Admin.');
+      return;
+    }
     const cleaned = inputChat.trim();
     if (!cleaned || sendingGlobalChat) return;
 
@@ -174,6 +180,7 @@ const ChatPage = () => {
         loadingGlobalChat={loadingGlobalChat}
         globalChatPermissionDenied={globalChatPermissionDenied}
         sendingGlobalChat={sendingGlobalChat}
+        globalChatEnabled={forumDiskusi}
         inputChat={inputChat}
         setInputChat={setInputChat}
         chatEndRef={chatEndRef}
